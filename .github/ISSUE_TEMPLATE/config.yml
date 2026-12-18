@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 컨트리뷰터 초대 신청 (Contributor Invite)
+    url: https://node.aiee.app/form/pocketcrew-invite
+    about: PocketCrew 협업 참여 및 컨트리뷰터 초대 신청 폼입니다.
+  - name: 보안 취약점 비공개 제보 (Security Report)
+    url: https://github.com/aieeiee/pocketcrew/blob/main/SECURITY.md
+    about: 토큰·세션·인증 우회 등 보안 취약점은 공개 이슈 대신 SECURITY.md 절차로 제보해 주세요.
