@@ -19,12 +19,45 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
+
+from pocketcrew import dedupe as _dedupe
+from pocketcrew import demo as _demo
+from pocketcrew import exports as _exports
+from pocketcrew import graph as _graph
+from pocketcrew import insights as _insights
+from pocketcrew.dedupe import (
+    FOLLOWUP_PREFIXES,
+    OPEN_STATUSES,
+    REVIEW_TITLE_MARKERS,
+    _norm_title,
+    _source_ref,
+    duplicate_pairs,
+    is_review_job,
+    title_similarity,
+)
+from pocketcrew.exports import (
+    _layout,
+    _node_label,
+    export_canvas,
+    export_excalidraw,
+    export_mermaid,
+    export_obsidian_zip,
+)
+from pocketcrew.graph import (
+    _MENTION_RE,
+    _WIKI_RE,
+    _ancestors,
+    _link_index,
+    _norm_key,
+)
+from pocketcrew.insights import _age_hours, _age_text, _parse_ts
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("GW_DB", BASE / "gateway.db"))
@@ -719,160 +752,31 @@ def spawn_auto_split(job):
     return new_id
 
 
-REVIEW_TITLE_MARKERS = ("[자동 검수]", "[재검수]", "[검수]", "[독립 검수]",
-                        "독립 검수", "검수 일감")
-
-
-def is_review_job(job):
-    """A review job must never spawn another review of itself."""
-    title = job.get("title") or ""
-    key = job.get("idempotency_key") or ""
-    return (key.startswith("auto-review:")
-            or any(m in title for m in REVIEW_TITLE_MARKERS)
-            or title.startswith("[자동 검수]"))
-
-
-
 # -- dedupe: similar titles, followup links, review reuse ----------------
-# Overlapping work piles up as feedback/takeover/review follow-ups next to
-# the original job. These helpers keep one canonical job per piece of
-# work: similar-title creation is blocked (409 + candidates, force to
-# override), follow-ups carry source_job_id, one open review per target,
-# and duplicate pairs surface in insights for a one-click merge.
+# Pure helpers & constants live in pocketcrew.dedupe; DB-backed wrappers
+# resolve db/row_dict on this module so runtime monkeypatches stay intact.
 
-OPEN_STATUSES = ("pending_approval", "pending", "claimed", "running")
-FOLLOWUP_PREFIXES = ("[피드백 반영]", "[이어받기]",
-                     "[자동 쪼개기]", "[자동 검수]")
-
-
-def _norm_title(title):
-    t = re.sub(r"#\d+", " ", title or "")
-    t = re.sub(r"[^0-9a-zA-Z가-힣]+", " ", t.lower())
-    return " ".join(t.split())
-
-
-def title_similarity(a, b):
-    na, nb = _norm_title(a), _norm_title(b)
-    if not na or not nb:
-        return 0.0
-    if na == nb:
-        return 1.0
-    import difflib
-    ratio = difflib.SequenceMatcher(
-        None, na.replace(" ", ""), nb.replace(" ", "")).ratio()
-    ta, tb = set(na.split()), set(nb.split())
-    jac = len(ta & tb) / len(ta | tb) if (ta | tb) else 0.0
-    sim = max(ratio, jac)
-    # Series jobs (주간 리뷰 1주차/2주차, dates) differ only by numbers:
-    # that is a schedule, not a duplicate.
-    nums_a = {t for t in ta if any(c.isdigit() for c in t)}
-    nums_b = {t for t in tb if any(c.isdigit() for c in t)}
-    if nums_a and nums_b and nums_a != nums_b:
-        sim = min(sim, 0.84)
-    return sim
+def _load_all_jobs():
+    with db() as conn:
+        return [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
 
 
 def duplicate_candidates(title, parent_id, jobs=None, exclude_id=None,
                          threshold=0.85):
-    """Open jobs under the same parent with a very similar title."""
-    if jobs is None:
-        with db() as conn:
-            jobs = [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
-    out = []
-    for j in jobs:
-        if j["status"] not in OPEN_STATUSES:
-            continue
-        if exclude_id and j["id"] == exclude_id:
-            continue
-        if (j.get("parent_id") or None) != (parent_id or None):
-            continue
-        sim = title_similarity(title, j["title"])
-        if sim >= threshold:
-            out.append({"id": j["id"], "title": j["title"],
-                        "status": j["status"], "to_agent": j["to_agent"],
-                        "kind": j.get("kind"),
-                        "similarity": round(sim, 3)})
-    return sorted(out, key=lambda x: -x["similarity"])
-
-
-def _source_ref(job):
-    """The original job a follow-up belongs to, if any."""
-    if job.get("source_job_id"):
-        return int(job["source_job_id"])
-    key = job.get("idempotency_key") or ""
-    m = re.match(r"auto-(?:split|review):(\d+)$", key)
-    if m:
-        return int(m.group(1))
-    m = re.match(r"\[(?:피드백 반영|이어받기|자동 쪼개기|자동 검수|"
-                 r"검수|재검수|독립 검수)\] #(\d+)\b",
-                 job.get("title") or "")
-    return int(m.group(1)) if m else None
+    return _dedupe.duplicate_candidates(
+        title, parent_id, jobs=jobs, exclude_id=exclude_id,
+        threshold=threshold, load_jobs=_load_all_jobs)
 
 
 def find_open_review(target_id, jobs=None):
-    """One open review per target job; returns the existing one."""
-    if jobs is None:
-        with db() as conn:
-            jobs = [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
-    for j in jobs:
-        if j["status"] not in OPEN_STATUSES or not is_review_job(j):
-            continue
-        if _source_ref(j) == target_id or (
-                "검수" in (j["title"] or "")
-                and f"#{target_id}" in (j["title"] or "")):
-            return j
-    return None
+    return _dedupe.find_open_review(
+        target_id, jobs=jobs, load_jobs=_load_all_jobs)
 
 
 def find_open_followup(source_id, prefixes, assignee=None, jobs=None):
-    if jobs is None:
-        with db() as conn:
-            jobs = [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
-    for j in jobs:
-        if j["status"] not in OPEN_STATUSES:
-            continue
-        if assignee and j["to_agent"] != assignee:
-            continue
-        if (j["title"] or "").startswith(prefixes) \
-                and _source_ref(j) == source_id:
-            return j
-    return None
-
-
-def duplicate_pairs(jobs, dismissed=frozenset(), threshold=0.85, cap=20):
-    """Similar-title open pairs under one parent, for merge suggestions.
-    A follow-up vs its own source is not a duplicate."""
-    live = [j for j in jobs if j["status"] in OPEN_STATUSES]
-    by_parent = {}
-    for j in live:
-        by_parent.setdefault(j.get("parent_id"), []).append(j)
-    pairs = []
-    for group in by_parent.values():
-        group = sorted(group, key=lambda x: x["id"])
-        for i, a in enumerate(group):
-            for b in group[i + 1:]:
-                if f"{a['id']}:{b['id']}" in dismissed:
-                    continue
-                if _source_ref(a) == b["id"] or _source_ref(b) == a["id"]:
-                    continue
-                # follow-up/review titles mirror the source title; only
-                # compare like with like (review vs review, plain vs plain)
-                if is_review_job(a) != is_review_job(b):
-                    continue
-                fa = (a["title"] or "").startswith(FOLLOWUP_PREFIXES)
-                fb = (b["title"] or "").startswith(FOLLOWUP_PREFIXES)
-                if fa != fb:
-                    continue
-                sim = title_similarity(a["title"], b["title"])
-                if is_review_job(a) and is_review_job(b) \
-                        and _source_ref(a) \
-                        and _source_ref(a) == _source_ref(b):
-                    sim = max(sim, 0.95)  # two reviews, one target
-                if sim >= threshold:
-                    pairs.append({"keep": a, "dup": b,
-                                  "similarity": round(sim, 3)})
-    pairs.sort(key=lambda p: -p["similarity"])
-    return pairs[:cap]
+    return _dedupe.find_open_followup(
+        source_id, prefixes, assignee=assignee, jobs=jobs,
+        load_jobs=_load_all_jobs)
 
 def spawn_auto_review(job, completer):
     """Story done -> independent review job (never the maker)."""
@@ -1284,1052 +1188,28 @@ renderAuth(); refresh(); setInterval(refresh, 5000);
 
 
 
-# -- insights: bottleneck detection + plain-language status ---------------
-# The fifth pillar: manage goals the agile way, unblock work, and explain
-# "where are we?" in sentences a human can read, not raw counts.
-
-def _parse_ts(value):
-    try:
-        return datetime.fromisoformat(value) if value else None
-    except ValueError:
-        return None
-
-
-def _age_hours(value, now):
-    ts = _parse_ts(value)
-    return (now - ts).total_seconds() / 3600 if ts else None
-
-
-def _age_text(hours):
-    if hours is None:
-        return "언제부터인지 몰라요"
-    if hours < 1:
-        return "방금"
-    if hours < 24:
-        return f"{int(hours)}시간째"
-    return f"{int(hours // 24)}일째"
-
+# -- insights / exports / graph (implemented in pocketcrew.*) ------------
 
 def compute_insights():
-    now = datetime.now(timezone.utc).astimezone()
-    today = now.date()
-    with db() as conn:
-        jobs = [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
-        updates = [row_dict(r) for r in conn.execute(
-            "SELECT * FROM job_updates ORDER BY id")]
-        agents = [row_dict(r) for r in conn.execute("SELECT * FROM agents")]
-        messages = [row_dict(r) for r in conn.execute(
-            "SELECT * FROM messages ORDER BY id")]
-    by_id = {j["id"]: j for j in jobs}
-    agent_name = {a["id"]: a["name"] for a in agents}
-    open_statuses = ("pending_approval", "pending", "claimed", "running")
-    live = [j for j in jobs if j["status"] in open_statuses]
-    children = {}
-    for j in jobs:
-        if j.get("parent_id"):
-            children.setdefault(j["parent_id"], []).append(j)
+    return _insights.compute_insights(sys.modules[__name__])
 
-    def descendants(job):
-        out, stack = [], list(children.get(job["id"], []))
-        while stack:
-            cur = stack.pop()
-            if cur["status"] == "cancelled":
-                continue
-            out.append(cur)
-            stack.extend(children.get(cur["id"], []))
-        return out
-
-    open_blockers = [u for u in updates
-                     if u["type"] == "blocker" and u["status"] == "open"
-                     and (by_id.get(u["job_id"]) or {}).get("status")
-                     not in TERMINAL_JOB_STATUSES]
-    open_decisions = [u for u in updates
-                      if u["type"] == "decision" and u["status"] == "open"
-                      and (by_id.get(u["job_id"]) or {}).get("status")
-                      not in TERMINAL_JOB_STATUSES]
-    stale_decisions = [u for u in open_decisions
-                       if (_age_hours(u["created_at"], now) or 0) >= 24]
-    overdue = [j for j in live if j.get("due_date")
-               and j["due_date"] < today.isoformat()]
-    stalled = [j for j in live if j["status"] in ("claimed", "running")
-               and (_age_hours(j["updated_at"], now) or 0) >= 48]
-    # Normal waits point to the predecessor. Failed, cancelled or missing
-    # predecessors need an actionable card on the downstream job.
-    waiting_on = {}
-    broken_waits = {}
-    dep_blocked = 0
-    broken_states = {"failed": "실패", "cancelled": "취소", "missing": "없음"}
-    for j in live:
-        if j["status"] not in ("pending", "pending_approval"):
-            continue
-        blockers = _unmet_dependencies(_blocked_ids(j), by_id.get)
-        dep_blocked += bool(blockers)
-        for bid, state in blockers.items():
-            if state in broken_states:
-                broken_waits.setdefault(j["id"], {})[bid] = state
-            else:
-                waiting_on.setdefault(bid, []).append(j)
-    # agent load
-    load = {}
-    for j in live:
-        load[j["to_agent"]] = load.get(j["to_agent"], 0) + 1
-    loads = sorted(load.values())
-    median = loads[len(loads) // 2] if loads else 0
-    overloaded = {aid: n for aid, n in load.items()
-                  if aid != "owner" and n >= 5
-                  and (median == 0 or n >= 2 * max(median, 1))}
-    outputs_by_job = {}
-    for u in updates:
-        if u["type"] == "output":
-            outputs_by_job.setdefault(u["job_id"], []).append(u)
-    review_waiting = [j for j in live if (j.get("kind") or "task") == "story"
-                      and outputs_by_job.get(j["id"])]
-    unsplit = [j for j in live if (j.get("kind") or "task") == "story"
-               and not _is_auto_job(j)
-               and not [c for c in children.get(j["id"], [])
-                        if c["status"] != "cancelled"
-                        and not _is_auto_job(c)]]
-
-    bottlenecks = []
-
-    def add(btype, severity, title, detail, suggestion,
-            job_id=None, agent=None, count=1, **extra):
-        bottlenecks.append({
-            "type": btype, "severity": severity, "title": title,
-            "detail": detail, "suggestion": suggestion,
-            "job_id": job_id, "agent": agent, "count": count, **extra})
-
-    # Instruction follow-ups nobody claimed: "대기 중" must mean the
-    # agent can actually start, so stale pending instructions surface
-    # as their own bottleneck with a renotify path in the feed.
-    for j in live:
-        if j["status"] != "pending":
-            continue
-        if not (j["title"] or "").startswith(("[이어받기]", "[피드백 반영]")):
-            continue
-        age = _age_hours(j["created_at"], now)
-        if age is None or age < 0.5:
-            continue
-        add("stale_instruction", 4,
-            f"⏰ 지시가 아직 착수 안 됐어요: {j['title'][:70]}",
-            f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])}, "
-            f"{int(age * 60)}분째 대기 중이에요.",
-            "피드에서 재알림을 보내거나, 대기 중인 다른 에이전트에게 "
-            "다시 지시해 주세요.",
-            job_id=j["id"], agent=j["to_agent"])
-    for u in open_blockers:
-        job = by_id.get(u["job_id"], {})
-        age = _age_hours(u["created_at"], now)
-        add("blocker", 5 if (age or 0) >= 24 else 4,
-            f"⛔ 멈춰 있어요: {u['title'] or job.get('title', '')}",
-            f"#{u['job_id']} {job.get('title', '')} — {_age_text(age)} "
-            f"멈춰 있어요. {(u['body'] or '')[:120]}",
-            "필요한 것을 채워주거나, 인박스에서 해결됨으로 표시하면 "
-            "담당 에이전트가 바로 이어서 일해요.",
-            job_id=u["job_id"], agent=u["agent"])
-    for u in stale_decisions:
-        job = by_id.get(u["job_id"], {})
-        age = _age_hours(u["created_at"], now)
-        add("stale_decision", 4,
-            f"🧭 결정이 {_age_text(age)} 기다리고 있어요: {u['title']}",
-            f"#{u['job_id']} {job.get('title', '')} — 결정이 없으면 "
-            "이 일은 앞으로 못 가요.",
-            "인박스에서 승인/반려 한 번이면 바로 진행돼요. "
-            "권장안이 적혀 있으면 그걸 따라도 돼요.",
-            job_id=u["job_id"], agent=u["agent"])
-    for j in overdue:
-        add("overdue", 5 if (j.get("kind") in ("goal", "epic")) else 4,
-            f"📅 마감이 지났어요: {j['title']}",
-            f"#{j['id']} 마감 {j['due_date']}, 담당 "
-            f"{agent_name.get(j['to_agent'], j['to_agent'])}. "
-            "아직 끝나지 않았어요.",
-            "담당에게 현재 상태를 묻거나, 마감을 현실적으로 다시 잡아주세요. "
-            "의견 한 줄이면 재계획 일감이 자동 생성돼요.",
-            job_id=j["id"], agent=j["to_agent"])
-    for j in stalled:
-        age = _age_hours(j["updated_at"], now)
-        add("stalled", 4 if (age or 0) >= 24 * 7 else 3,
-            f"🐌 진행 중인데 소식이 없어요: {j['title']}",
-            f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])}, "
-            f"{_age_text(age)} 업데이트가 없어요.",
-            "담당이 멈췄는지 확인이 필요해요. 질문을 남기거나 "
-            "다른 에이전트에게 넘기는 걸 고려하세요.",
-            job_id=j["id"], agent=j["to_agent"])
-    for jid, blockers in sorted(broken_waits.items()):
-        job = by_id[jid]
-        ids_and_states = list(blockers.items())
-        reasons = ", ".join(f"#{bid} ({broken_states[state]})"
-                            for bid, state in ids_and_states[:8])
-        if len(ids_and_states) > 8:
-            reasons += f" 외 {len(ids_and_states) - 8}건"
-        add("dependency_unavailable", 4,
-            f"🔒 선행 일감을 확인해야 해요: {job['title']}",
-            f"#{jid} 착수 대기 · 선행 {reasons}",
-            "아래 일감에서 선행 조건을 확인하세요. 운영자가 유효한 선행으로 "
-            "교체하거나 더 이상 필요 없는 조건만 해제해야 해요.",
-            job_id=jid, agent=job["to_agent"],
-            dependencies=[{"id": bid, "status": state}
-                          for bid, state in ids_and_states])
-    for bid, waiters in sorted(waiting_on.items(),
-                               key=lambda kv: -len(kv[1])):
-        blocker = by_id[bid]
-        add("dependency", 3 if len(waiters) >= 2 else 2,
-            f"🔒 선행 일감 때문에 {len(waiters)}건이 기다려요",
-            f"#{bid} {blocker['title']} "
-            f"({agent_name.get(blocker['to_agent'], blocker['to_agent'])})가 "
-            "끝나야 다음 일이 시작돼요.",
-            "이 선행 일감을 먼저 끝내는 게 전체 속도를 올려요. "
-            "우선순위를 올려주세요.",
-            job_id=bid, agent=blocker["to_agent"], count=len(waiters))
-    for aid, n in sorted(overloaded.items(), key=lambda kv: -kv[1]):
-        add("overload", 3,
-            f"🏋️ {agent_name.get(aid, aid)}에게 일이 몰려 있어요",
-            f"열린 일감이 {n}건이에요. 다른 에이전트보다 훨씬 많아요.",
-            "일부를 다른 에이전트에게 나눠주면 전체가 빨라져요. "
-            "기획 하네스로 재배정을 요청해보세요.",
-            agent=aid, count=n)
-    for j in review_waiting:
-        latest = outputs_by_job[j["id"]][-1]
-        age = _age_hours(latest["created_at"], now)
-        add("review_waiting", 3 if (age or 0) >= 48 else 2,
-            f"👀 검수만 남았어요: {j['title']}",
-            f"#{j['id']} 아웃풋이 올라온 지 {_age_text(age)} 됐는데 "
-            "아직 완료 처리가 안 됐어요.",
-            "아웃풋을 확인하고 괜찮으면 완료를, 아니면 수정 의견을 "
-            "남겨주세요. 검수가 끝나면 다음 단계가 열려요.",
-            job_id=j["id"], agent=j["to_agent"])
-    for j in unsplit:
-        add("unsplit_story", 2,
-            f"🧩 아직 쪼개지지 않은 스토리: {j['title']}",
-            f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])}. "
-            "하위 태스크가 없어서 진행 상황을 볼 수 없어요.",
-            "의견으로 쪼개기를 요청하면 담당이 태스크·배정·마감을 "
-            "세팅해요.",
-            job_id=j["id"], agent=j["to_agent"])
-    # work sharing: working but no current job shared on the board
-    unshared_agents = 0
-    if harness_config()["rules"].get("work_sharing", True):
-        cooldown = max(1.0, harness_config().get(
-            "work_sharing_cooldown_hours", 6))
-        bucket = int(now.timestamp() // (cooldown * 3600))
-        for a in sorted(agents, key=lambda x: x["id"]):
-            if not working_without_job(a, now, by_id):
-                continue
-            unshared_agents += 1
-            running_n = sum(1 for j in live
-                            if j["to_agent"] == a["id"]
-                            and j["status"] in ("claimed", "running"))
-            pending_n = sum(1 for j in live
-                            if j["to_agent"] == a["id"]
-                            and j["status"] == "pending")
-            repeated = _event_at(
-                f"work-sharing:{a['id']}:{bucket - 1}") is not None
-            add("working_without_job", 4 if repeated else 3,
-                f"⚠️ 일감 없이 일하는 중: {a['name']}",
-                f"{a['name']}가 일하는 중인데 현재 일감이 없어요. "
-                f"진행 중으로 잡힌 일감 {running_n}건, 대기 {pending_n}건"
-                "이 있지만 지금 뭘 하는지 공유가 안 돼요."
-                + (" 반복 경고예요." if repeated else ""),
-                "하던 일을 일감으로 등록하거나 기존 일감을 claim하고, "
-                "heartbeat에 current_job을 넣어 공유하게 해주세요. "
-                "자동 알림도 보냈어요.",
-                agent=a["id"], count=1, running_jobs=running_n,
-                pending_jobs=pending_n, repeated=repeated)
-    # offline/error agents with pending work: suggest reassignment to
-    # an idle agent. Suggestion only — the owner clicks to move jobs.
-    offline_agents = 0
-    if harness_config()["rules"]["offline_reassign"]:
-        cutoff = time.time() - 90
-        pending_by = {}
-        for j in live:
-            if j["status"] == "pending":
-                pending_by.setdefault(j["to_agent"], []).append(j)
-        candidates = []
-        for a in agents:
-            if a["id"] == "owner" or not agent_can_work(a["id"]):
-                continue
-            seen = _parse_ts(a.get("last_seen"))
-            if seen and seen.timestamp() > cutoff \
-                    and a.get("status") not in ("error", "blocked"):
-                candidates.append((
-                    0 if a.get("status") == "idle" else 1,
-                    load.get(a["id"], 0), a["id"]))
-        suggested = sorted(candidates)[0][2] if candidates else None
-        for a in agents:
-            pend = pending_by.get(a["id"], [])
-            if a["id"] == "owner" or not pend:
-                continue
-            seen = _parse_ts(a.get("last_seen"))
-            online = bool(seen and seen.timestamp() > cutoff)
-            if online and a.get("status") != "error":
-                continue
-            offline_agents += 1
-            oldest = max((_age_hours(j["created_at"], now) or 0)
-                         for j in pend)
-            state_label = "오류 상태" if a.get("status") == "error" \
-                else "오프라인"
-            add("offline_agent",
-                4 if len(pend) >= 5 or oldest >= 72 else 3,
-                f"📴 {a['name']}가 {state_label}인데 대기 일감이 "
-                f"{len(pend)}건 쌓여 있어요",
-                f"가장 오래된 건 {_age_text(oldest)} 대기 중이에요. "
-                "담당이 돌아오기 전에는 아무도 착수하지 못해요.",
-                "대기 중인 에이전트에게 재배정하면 바로 굴러가요. "
-                "아래 버튼 한 번이면 돼요 (자동 재배정은 안 해요).",
-                agent=a["id"], count=len(pend),
-                job_ids=[j["id"] for j in pend],
-                suggested_agent=(suggested if suggested != a["id"]
-                                 else None),
-                agent_status=a.get("status"), online=online)
-    # duplicate candidates + orphan follow-ups (dedupe harness)
-    dup_count = orphan_count = 0
-    if harness_config()["rules"].get("dedupe", True):
-        try:
-            with db() as conn:
-                dismissed = {r[0][len("dup-dismiss:"):] for r in conn.execute(
-                    "SELECT key FROM automation_events"
-                    " WHERE key LIKE 'dup-dismiss:%'")}
-        except sqlite3.Error:
-            dismissed = set()
-        for p in duplicate_pairs(jobs, dismissed):
-            dup_count += 1
-            keep, dup = p["keep"], p["dup"]
-            add("duplicate_candidate", 3,
-                f"👯 겹치는 일감 후보: #{keep['id']}와 #{dup['id']}",
-                f"#{keep['id']} {keep['title']} / #{dup['id']} "
-                f"{dup['title']} — 제목 유사도 "
-                f"{int(p['similarity'] * 100)}%예요.",
-                "같은 일이면 병합해서 하나로 합치고, 다른 일이면 "
-                "둘 다 유지로 표시해 주세요. 자동 병합은 안 해요.",
-                job_id=dup["id"], agent=dup["to_agent"],
-                duplicate_of=keep["id"], similarity=p["similarity"])
-        for j in live:
-            if not (j["title"] or "").startswith(FOLLOWUP_PREFIXES):
-                continue
-            ref = _source_ref(j)
-            source = by_id.get(ref) if ref else None
-            if not source or source["status"] not in ("done", "cancelled"):
-                continue
-            if source["status"] == "done" \
-                    and (j["title"] or "").startswith("[자동 검수]"):
-                continue  # review after completion is the intended flow
-            orphan_count += 1
-            add("orphan_followup", 3,
-                f"🧹 원본이 끝난 후속 일감: {j['title'][:70]}",
-                f"#{j['id']}의 원본 #{ref} {source['title']}는 이미 "
-                f"{'완료' if source['status'] == 'done' else '취소'}됐어요.",
-                "더 필요 없으면 후속 일감을 취소해 주세요. "
-                "자동으로는 안 지워요.",
-                job_id=j["id"], agent=j["to_agent"], source_job_id=ref)
-    bottlenecks.sort(key=lambda b: (-b["severity"], b["job_id"] or 0))
-
-    # Comment feed per bottleneck: owner instructions, follow-up jobs,
-    # agent execution blocks and collab replies, chronological. This is
-    # what the dashboard renders under each bottleneck card so the owner
-    # can see what was asked and how it is being handled.
-    def _feed_for(b):
-        items = []
-        jid, agent = b.get("job_id"), b.get("agent")
-        related, followups = set(), set()
-        if jid and jid in by_id:
-            related.add(jid)
-            related.update(d["id"] for d in descendants(by_id[jid]))
-            pat = re.compile(r"\[(이어받기|피드백 반영)\] #%d\b" % jid)
-            if (by_id[jid]["title"] or "").startswith(
-                    ("[이어받기]", "[피드백 반영]")):
-                followups.add(jid)
-            for j in jobs:
-                if pat.match(j["title"] or ""):
-                    followups.add(j["id"])
-                    related.add(j["id"])
-                    related.update(d["id"] for d in descendants(j))
-        marker = f"[병목 지시] {b['title']}"
-        seen_instruction = False
-        for m in messages:
-            body = m.get("body") or ""
-            hit = m.get("job_id") in related or marker in body
-            if (not hit and not jid and agent and seen_instruction
-                    and m.get("job_id") is None
-                    and m.get("from_agent") == agent
-                    and m.get("to_agent") in (None, "owner")):
-                hit = True  # agent collab reply after the instruction
-            if not hit:
-                continue
-            if marker in body:
-                seen_instruction = True
-            items.append({
-                "kind": "instruction" if "[병목 지시]" in body else "message",
-                "at": m["created_at"], "agent": m["from_agent"],
-                "to_agent": m.get("to_agent"), "job_id": m.get("job_id"),
-                "title": "", "body": body[:600], "status": None})
-        for u in updates:
-            if u["job_id"] in related:
-                items.append({
-                    "kind": "update", "at": u["created_at"],
-                    "agent": u["agent"], "to_agent": None,
-                    "job_id": u["job_id"], "title": u.get("title") or "",
-                    "body": (u.get("body") or "")[:600],
-                    "status": u.get("status"), "update_type": u["type"],
-                    "update_id": u["id"], "url": u.get("url"),
-                    "file_name": u.get("file_name"),
-                    "resolution": u.get("resolution")})
-        for j in jobs:
-            if j["id"] in followups:
-                stale = None
-                if j["status"] == "pending":
-                    try:
-                        age = (datetime.now().astimezone()
-                               - datetime.fromisoformat(j["created_at"])
-                               ).total_seconds() / 60
-                        if age >= 30:
-                            stale = int(age)
-                    except (ValueError, TypeError):
-                        pass
-                items.append({
-                    "kind": "job", "at": j["created_at"],
-                    "agent": j["to_agent"], "to_agent": j["to_agent"],
-                    "job_id": j["id"], "title": j["title"],
-                    "body": (j.get("result") or j.get("error") or "")[:600],
-                    "status": j["status"], "stale_minutes": stale,
-                    "warning": (f"아직 착수 안 함 · {stale}분째 대기 중"
-                                if stale else None)})
-        rank = {"instruction": 0, "message": 1, "job": 2, "update": 3}
-        items.sort(key=lambda x: (x["at"] or "", rank.get(x["kind"], 9)))
-        return items
-
-    for b in bottlenecks:
-        feed = _feed_for(b)
-        b["feed_count"] = len(feed)
-        b["feed"] = feed[-30:]
-
-
-    # goal progress + status distribution (for stacked bars)
-    blocked_job_ids = {u["job_id"] for u in open_blockers}
-    goals = []
-    for g in [j for j in jobs if (j.get("kind") or "task") == "goal"
-              and j["status"] != "cancelled"]:
-        sub = descendants(g)
-        dist = {"done": 0, "running": 0, "pending": 0, "blocked": 0}
-        for j in sub:
-            if j["id"] in blocked_job_ids and j["status"] in open_statuses:
-                dist["blocked"] += 1
-            elif j["status"] == "done":
-                dist["done"] += 1
-            elif j["status"] in ("claimed", "running"):
-                dist["running"] += 1
-            elif j["status"] in ("pending", "pending_approval"):
-                dist["pending"] += 1
-        total = sum(dist.values())
-        goals.append({
-            "id": g["id"], "title": g["title"], "tf": g.get("tf"),
-            "status": g["status"], "total": total, **dist,
-            "pct": round(100 * dist["done"] / total) if total else 0,
-            "healthy": dist["blocked"] == 0 and dist["running"] > 0})
-    goals.sort(key=lambda g: g["id"])
-
-    agent_load = [{
-        "id": a["id"], "name": a["name"], "icon": a.get("icon"),
-        "status": a.get("status"), "open": load.get(a["id"], 0),
-        "done": sum(1 for j in jobs
-                    if j["to_agent"] == a["id"] and j["status"] == "done"),
-        "overloaded": a["id"] in overloaded,
-    } for a in agents if a["id"] != "owner"]
-    agent_load.sort(key=lambda a: -a["open"])
-
-    # sprints: group, completion, points
-    sprint_map = {}
-    for j in jobs:
-        if not j.get("sprint") or j["status"] == "cancelled":
-            continue
-        sp = sprint_map.setdefault(j["sprint"], {
-            "name": j["sprint"], "total": 0, "done": 0,
-            "points_total": 0, "points_done": 0})
-        sp["total"] += 1
-        sp["points_total"] += j.get("points") or 0
-        if j["status"] == "done":
-            sp["done"] += 1
-            sp["points_done"] += j.get("points") or 0
-    sprints = sorted(sprint_map.values(),
-                     key=lambda sp: (sp["done"] == sp["total"], sp["name"]))
-    for sp in sprints:
-        sp["pct"] = round(100 * sp["done"] / sp["total"]) if sp["total"] else 0
-    current_sprint = next(
-        (sp for sp in sprints if "이번" in sp["name"]
-         or "current" in sp["name"].lower()),
-        next((sp for sp in sprints if sp["done"] < sp["total"]), None))
-
-    # last-7-days completions (burndown-ish trend)
-    trend = []
-    for back in range(6, -1, -1):
-        day = today - timedelta(days=back)
-        count = 0
-        for j in jobs:
-            if j["status"] != "done":
-                continue
-            ts = _parse_ts(j.get("finished_at") or j.get("updated_at"))
-            if ts and ts.date() == day:
-                count += 1
-        trend.append({"date": day.isoformat(),
-                      "label": "오늘" if back == 0 else f"{day.month}/{day.day}",
-                      "count": count})
-    done_7d = sum(t["count"] for t in trend)
-
-    # plain-language summary sentences
-    sentences = []
-    if open_decisions:
-        stale = len(stale_decisions)
-        sentences.append(
-            f"오늘 결정할 게 {len(open_decisions)}건 있어요"
-            + (f". 그중 {stale}건은 하루 넘게 기다리고 있어요." if stale
-               else ". 인박스에서 승인하면 팀이 바로 움직여요."))
-    else:
-        sentences.append("결정할 건 없어요. 팀이 알아서 굴러가고 있어요.")
-    if open_blockers:
-        sentences.append(
-            f"멈춰 있는 일이 {len(open_blockers)}건이에요. "
-            "필요한 것을 채워주면 바로 풀려요.")
-    if overdue:
-        sentences.append(f"마감이 지난 일감이 {len(overdue)}건 있어요. "
-                         "재계획이 필요해요.")
-    if dep_blocked:
-        sentences.append(f"선행 일감 때문에 {dep_blocked}건이 순서를 "
-                         "기다리고 있어요.")
-    healthy = [g for g in goals if g["healthy"]]
-    if healthy:
-        names = ", ".join(f"「{g['title']}」({g['pct']}%)"
-                          for g in healthy[:3])
-        sentences.append(f"잘 가고 있는 목표: {names}.")
-    if current_sprint:
-        sentences.append(
-            f"이번 스프린트({current_sprint['name']})는 "
-            f"{current_sprint['done']}/{current_sprint['total']}건 완료, "
-            f"{current_sprint['pct']}%예요.")
-    if done_7d:
-        sentences.append(f"최근 7일 동안 {done_7d}건을 끝냈어요.")
-    if not bottlenecks:
-        sentences.append("병목이 없어요. 지금 흐름 그대로 가면 돼요.")
-    headline = ("결정과 병목부터 풀면 팀이 다시 굴러가요."
-                if bottlenecks else "순조롭게 굴러가고 있어요.")
-
-    return {
-        "generated_at": now_iso(),
-        "summary": {"headline": headline, "sentences": sentences},
-        "counts": {
-            "open_decisions": len(open_decisions),
-            "stale_decisions": len(stale_decisions),
-            "open_blockers": len(open_blockers),
-            "overdue": len(overdue),
-            "stalled": len(stalled),
-            "dependency_blocked": dep_blocked,
-            "overloaded_agents": len(overloaded),
-            "review_waiting": len(review_waiting),
-            "unsplit_stories": len(unsplit),
-            "offline_agents": offline_agents,
-            "working_without_job": unshared_agents,
-            "duplicate_candidates": dup_count,
-            "orphan_followups": orphan_count,
-            "done_7d": done_7d,
-        },
-        "bottlenecks": bottlenecks,
-        "goals": goals,
-        "agents": agent_load,
-        "sprints": sprints,
-        "current_sprint": current_sprint,
-        "trend_7d": trend,
-        "harness": harness_payload(),
-    }
-
-
-
-# -- exports: Obsidian / JSON Canvas / Excalidraw / Mermaid ---------------
-# No heavy editor embeds (zero-dependency principle): the server generates
-# open-format files the owner can drop into Obsidian, Excalidraw, GitHub.
 
 def _export_jobs(goal_id=None):
-    with db() as conn:
-        jobs = [row_dict(r) for r in conn.execute(
-            "SELECT * FROM jobs WHERE status!='cancelled' ORDER BY id")]
-    if goal_id:
-        by_id = {j["id"]: j for j in jobs}
-        keep, stack = set(), [goal_id]
-        children = {}
-        for j in jobs:
-            if j.get("parent_id"):
-                children.setdefault(j["parent_id"], []).append(j["id"])
-        while stack:
-            cur = stack.pop()
-            if cur in by_id and cur not in keep:
-                keep.add(cur)
-                stack.extend(children.get(cur, []))
-        jobs = [j for j in jobs if j["id"] in keep]
-    return jobs
+    return _exports._export_jobs(
+        goal_id=goal_id, db_fn=db, row_dict_fn=row_dict)
 
-
-def _layout(jobs):
-    """Simple tree layout: x by level, y by leaf order. Returns id->(x,y)."""
-    by_id = {j["id"]: j for j in jobs}
-    children = {}
-    roots = []
-    for j in jobs:
-        if j.get("parent_id") in by_id:
-            children.setdefault(j["parent_id"], []).append(j)
-        else:
-            roots.append(j)
-    pos, counter = {}, [0]
-
-    def walk(job, depth):
-        kids = children.get(job["id"], [])
-        if not kids:
-            y = counter[0]
-            counter[0] += 1
-        else:
-            ys = [walk(k, depth + 1) for k in kids]
-            y = (ys[0] + ys[-1]) / 2
-        pos[job["id"]] = (depth * 340, y * 150)
-        return y
-
-    for r in roots:
-        walk(r, 0)
-        counter[0] += 1
-    return pos
-
-
-def _node_label(job):
-    kind = {"goal": "🎯 목표", "epic": "◆ 에픽", "story": "스토리",
-            "task": "태스크"}.get(job.get("kind") or "task", "일감")
-    return f"{kind} #{job['id']} {job['title']}"
-
-
-def export_canvas(jobs):
-    """JSON Canvas 1.0 (Obsidian's open format): nodes + edges."""
-    pos = _layout(jobs)
-    by_id = {j["id"]: j for j in jobs}
-    colors = {"goal": "3", "epic": "6", "story": "4", "task": "5"}
-    nodes = [{
-        "id": f"job-{j['id']}", "type": "text",
-        "text": f"**{_node_label(j)}**\n{j['status']} · 담당 {j['to_agent']}"
-                + (f"\n마감 {j['due_date']}" if j.get("due_date") else ""),
-        "x": pos[j["id"]][0], "y": pos[j["id"]][1],
-        "width": 300, "height": 110,
-        "color": colors.get(j.get("kind") or "task", "5"),
-    } for j in jobs]
-    edges = []
-    for j in jobs:
-        if j.get("parent_id") in by_id:
-            edges.append({"id": f"e-{j['parent_id']}-{j['id']}",
-                          "fromNode": f"job-{j['parent_id']}",
-                          "toNode": f"job-{j['id']}",
-                          "fromSide": "right", "toSide": "left"})
-        try:
-            deps = json.loads(j.get("blocked_by") or "[]")
-        except (ValueError, TypeError):
-            deps = []
-        for dep in deps:
-            if dep in by_id:
-                edges.append({"id": f"dep-{dep}-{j['id']}",
-                              "fromNode": f"job-{dep}",
-                              "toNode": f"job-{j['id']}",
-                              "fromSide": "bottom", "toSide": "top",
-                              "color": "1", "label": "선행"})
-    return {"nodes": nodes, "edges": edges}
-
-
-def export_excalidraw(jobs):
-    """Excalidraw scene JSON (MIT open format), editable after import."""
-    pos = _layout(jobs)
-    by_id = {j["id"]: j for j in jobs}
-    fills = {"goal": "#fff3bf", "epic": "#e5dbff",
-             "story": "#d0ebff", "task": "#d3f9d8"}
-    elements = []
-    seed = [1000]
-
-    def base(etype, x, y, w, h):
-        seed[0] += 7
-        return {"id": f"el-{seed[0]}", "type": etype, "x": x, "y": y,
-                "width": w, "height": h, "angle": 0,
-                "strokeColor": "#1e1e1e", "backgroundColor": "transparent",
-                "fillStyle": "solid", "strokeWidth": 2,
-                "strokeStyle": "solid", "roughness": 1, "opacity": 100,
-                "groupIds": [], "frameId": None, "roundness": {"type": 3},
-                "seed": seed[0], "version": 1, "versionNonce": seed[0],
-                "isDeleted": False, "boundElements": [], "updated": 1,
-                "link": None, "locked": False}
-
-    rect_ids = {}
-    for j in jobs:
-        x, y = pos[j["id"]]
-        rect = base("rectangle", x, y, 300, 100)
-        rect["backgroundColor"] = fills.get(j.get("kind") or "task", "#d3f9d8")
-        rect_ids[j["id"]] = rect["id"]
-        text = base("text", x + 12, y + 12, 276, 76)
-        label = (f"{_node_label(j)}\n{j['status']} · {j['to_agent']}"
-                 + (f"\n마감 {j['due_date']}" if j.get("due_date") else ""))
-        text.update({"fontSize": 16, "fontFamily": 1, "text": label,
-                     "originalText": label, "lineHeight": 1.25,
-                     "textAlign": "left", "verticalAlign": "top",
-                     "containerId": None, "roundness": None})
-        elements.extend([rect, text])
-
-    def arrow(src, dst, color="#1e1e1e", dashed=False):
-        x1, y1 = pos[src][0] + 300, pos[src][1] + 50
-        x2, y2 = pos[dst][0], pos[dst][1] + 50
-        a = base("arrow", x1, y1, abs(x2 - x1), abs(y2 - y1))
-        a.update({"strokeColor": color,
-                  "strokeStyle": "dashed" if dashed else "solid",
-                  "points": [[0, 0], [x2 - x1, y2 - y1]],
-                  "lastCommittedPoint": None,
-                  "startBinding": {"elementId": rect_ids[src],
-                                   "focus": 0, "gap": 4},
-                  "endBinding": {"elementId": rect_ids[dst],
-                                 "focus": 0, "gap": 4},
-                  "startArrowhead": None, "endArrowhead": "arrow",
-                  "roundness": {"type": 2}})
-        elements.append(a)
-
-    for j in jobs:
-        if j.get("parent_id") in by_id:
-            arrow(j["parent_id"], j["id"])
-        try:
-            deps = json.loads(j.get("blocked_by") or "[]")
-        except (ValueError, TypeError):
-            deps = []
-        for dep in deps:
-            if dep in by_id:
-                arrow(dep, j["id"], color="#e03131", dashed=True)
-    return {"type": "excalidraw", "version": 2,
-            "source": "pocketcrew-gateway", "elements": elements,
-            "appState": {"gridSize": None, "viewBackgroundColor": "#ffffff"},
-            "files": {}}
-
-
-def export_mermaid(jobs):
-    by_id = {j["id"]: j for j in jobs}
-    lines = ["graph TD"]
-    for j in jobs:
-        label = _node_label(j).replace('"', "'")
-        shape = {"goal": ('["', '"]'), "epic": ('("', '")'),
-                 "story": ('["', '"]'), "task": ('["', '"]')}
-        open_s, close_s = shape.get(j.get("kind") or "task", ('["', '"]'))
-        lines.append(f'  J{j["id"]}{open_s}{label}<br/>{j["status"]}{close_s}')
-    for j in jobs:
-        if j.get("parent_id") in by_id:
-            lines.append(f"  J{j['parent_id']} --> J{j['id']}")
-        try:
-            deps = json.loads(j.get("blocked_by") or "[]")
-        except (ValueError, TypeError):
-            deps = []
-        for dep in deps:
-            if dep in by_id:
-                lines.append(f"  J{dep} -. 선행 .-> J{j['id']}")
-    return "\n".join(lines) + "\n"
-
-
-def export_obsidian_zip(jobs):
-    """Markdown notes (frontmatter + wikilinks) + a .canvas, zipped for
-    dropping straight into an Obsidian vault (graph view + canvas)."""
-    import io
-    import zipfile
-    by_id = {j["id"]: j for j in jobs}
-    children = {}
-    for j in jobs:
-        if j.get("parent_id") in by_id:
-            children.setdefault(j["parent_id"], []).append(j)
-
-    def note_name(job):
-        safe = re.sub(r'[\\/:*?"<>|#^\[\]]', "-", job["title"])[:60]
-        return f"{job['id']:03d} {safe}.md"
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        index = ["# PocketCrew — 목표 구조", ""]
-        for j in jobs:
-            if (j.get("kind") or "task") == "goal":
-                index.append(f"- [[{note_name(j)[:-3]}]]")
-        z.writestr("00-index.md", "\n".join(index) + "\n")
-        for j in jobs:
-            parent = by_id.get(j.get("parent_id") or -1)
-            lines = ["---",
-                     f"id: {j['id']}",
-                     f"kind: {j.get('kind') or 'task'}",
-                     f"status: {j['status']}",
-                     f"assignee: {j['to_agent']}",
-                     f"tf: {j.get('tf') or ''}",
-                     f"sprint: {j.get('sprint') or ''}",
-                     f"due: {j.get('due_date') or ''}",
-                     "tags: [pocketcrew]",
-                     "---", "",
-                     f"# {_node_label(j)}", ""]
-            if parent:
-                lines.append(f"상위: [[{note_name(parent)[:-3]}]]")
-            if children.get(j["id"]):
-                lines.append("")
-                lines.append("## 하위 일감")
-                for c in children[j["id"]]:
-                    lines.append(f"- [[{note_name(c)[:-3]}]] ({c['status']})")
-            try:
-                deps = json.loads(j.get("blocked_by") or "[]")
-            except (ValueError, TypeError):
-                deps = []
-            if deps:
-                lines.append("")
-                lines.append("## 선행 일감")
-                for dep in deps:
-                    if dep in by_id:
-                        lines.append(f"- [[{note_name(by_id[dep])[:-3]}]]")
-            if j.get("acceptance"):
-                lines += ["", "## 검수기준", j["acceptance"]]
-            if j.get("body"):
-                lines += ["", "## 내용", j["body"]]
-            if j.get("result"):
-                lines += ["", "## 결과", j["result"]]
-            z.writestr(note_name(j), "\n".join(lines) + "\n")
-        z.writestr("structure.canvas",
-                   json.dumps(export_canvas(jobs), ensure_ascii=False,
-                              indent=2))
-        z.writestr("structure.mermaid.md",
-                   "# 구조 다이어그램\n\n```mermaid\n"
-                   + export_mermaid(jobs) + "```\n")
-    return buf.getvalue()
-
-
-
-# ===== Obsidian-style links / backlinks / graph =====
-_WIKI_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
-_MENTION_RE = re.compile(r"(?<![\w#])#(\d+)\b")
-
-def _norm_key(text):
-    return re.sub(r"\s+", " ", str(text or "").strip().lower())
-
-def _link_index(conn):
-    jobs = [row_dict(r) for r in conn.execute(
-        "SELECT id,title,kind,status,parent_id,blocked_by,to_agent,from_agent,"
-        "body,result,created_at FROM jobs ORDER BY id")]
-    updates = [row_dict(r) for r in conn.execute(
-        "SELECT id,job_id,agent,type,title,body,file_name,created_at"
-        " FROM job_updates ORDER BY id")]
-    messages = [row_dict(r) for r in conn.execute(
-        "SELECT id,from_agent,to_agent,job_id,body,created_at"
-        " FROM messages ORDER BY id")]
-    agents = [row_dict(r) for r in conn.execute(
-        "SELECT id,name,icon,department,role,status,last_seen FROM agents")]
-    job_by_id = {j["id"]: j for j in jobs}
-    title_map = {}
-    for j in jobs:
-        title_map.setdefault(_norm_key(j["title"]), j)
-    file_map = {}
-    files = []
-    for u in updates:
-        if u.get("file_name"):
-            files.append({"update_id": u["id"], "job_id": u["job_id"],
-                          "name": u["file_name"], "agent": u["agent"],
-                          "created_at": u["created_at"]})
-            file_map.setdefault(_norm_key(u["file_name"]), u)
-    agent_map = {}
-    for a in agents:
-        agent_map[_norm_key(a["id"])] = a
-        agent_map[_norm_key(a["name"])] = a
-
-    def resolve(raw):
-        text = raw.strip()
-        m = re.fullmatch(r"#?(\d+)", text)
-        if m and int(m.group(1)) in job_by_id:
-            j = job_by_id[int(m.group(1))]
-            return {"type": "job", "id": j["id"], "title": j["title"]}
-        key = _norm_key(text)
-        if key in title_map:
-            j = title_map[key]
-            return {"type": "job", "id": j["id"], "title": j["title"]}
-        if key in file_map:
-            u = file_map[key]
-            return {"type": "file", "id": u["id"], "title": u["file_name"],
-                    "job_id": u["job_id"]}
-        if key in agent_map:
-            a = agent_map[key]
-            return {"type": "agent", "id": a["id"], "title": a["name"]}
-        return {"type": "missing", "id": None, "title": text}
-
-    links = []
-    def scan(text, source):
-        if not text:
-            return
-        # Strip mermaid/excalidraw fences so diagram code is not scanned.
-        cleaned = re.sub(r"```(?:mermaid|excalidraw)\s*\n[\s\S]*?```", " ", text)
-        seen_spans = []
-        for m in _WIKI_RE.finditer(cleaned):
-            seen_spans.append(m.span())
-            target = resolve(m.group(1))
-            links.append({**source, "raw": m.group(0),
-                          "label": (m.group(2) or m.group(1)).strip(),
-                          "kind": "wiki", "target": target})
-        for m in _MENTION_RE.finditer(cleaned):
-            if any(a <= m.start() < b for a, b in seen_spans):
-                continue
-            jid = int(m.group(1))
-            if jid in job_by_id:
-                links.append({**source, "raw": m.group(0),
-                              "label": m.group(0), "kind": "mention",
-                              "target": {"type": "job", "id": jid,
-                                         "title": job_by_id[jid]["title"]}})
-
-    for j in jobs:
-        src = {"source_type": "job", "source_job_id": j["id"],
-               "source_title": j["title"], "source_agent": j["from_agent"]}
-        scan(j.get("body"), src)
-        scan(j.get("result"), src)
-    for u in updates:
-        src = {"source_type": "update", "source_job_id": u["job_id"],
-               "source_update_id": u["id"],
-               "source_title": (job_by_id.get(u["job_id"]) or {}).get("title", ""),
-               "source_agent": u["agent"]}
-        scan(u.get("title"), src)
-        scan(u.get("body"), src)
-    for msg in messages:
-        src = {"source_type": "message", "source_job_id": msg.get("job_id"),
-               "source_message_id": msg["id"],
-               "source_title": (job_by_id.get(msg.get("job_id")) or {}).get("title", "협업방"),
-               "source_agent": msg["from_agent"]}
-        scan(msg.get("body"), src)
-    return {"jobs": jobs, "updates": updates, "messages": messages,
-            "agents": agents, "files": files, "links": links,
-            "job_by_id": job_by_id}
-
-def _ancestors(job, job_by_id):
-    chain, cur, guard = [], job, 0
-    while cur and guard < 20:
-        chain.insert(0, {"id": cur["id"], "title": cur["title"],
-                         "kind": cur.get("kind")})
-        cur = job_by_id.get(cur.get("parent_id"))
-        guard += 1
-    return chain
 
 def links_payload():
-    with db() as conn:
-        idx = _link_index(conn)
-    targets = {}
-    for j in idx["jobs"]:
-        targets[_norm_key(j["title"])] = {"type": "job", "id": j["id"],
-                                          "title": j["title"]}
-    for f in idx["files"]:
-        targets.setdefault(_norm_key(f["name"]),
-                           {"type": "file", "id": f["update_id"],
-                            "title": f["name"], "job_id": f["job_id"]})
-    for a in idx["agents"]:
-        targets[_norm_key(a["id"])] = {"type": "agent", "id": a["id"],
-                                       "title": a["name"]}
-        targets[_norm_key(a["name"])] = {"type": "agent", "id": a["id"],
-                                         "title": a["name"]}
-    return {"targets": targets, "links": idx["links"], "files": idx["files"]}
+    return _graph.links_payload(db_fn=db)
+
 
 def backlinks_payload(job_id):
-    with db() as conn:
-        idx = _link_index(conn)
-    job = idx["job_by_id"].get(job_id)
-    if job is None:
-        return None
-    inbound = [l for l in idx["links"]
-               if l["target"]["type"] == "job" and l["target"]["id"] == job_id
-               and not (l["source_type"] == "job"
-                        and l["source_job_id"] == job_id)]
-    outbound = [l for l in idx["links"] if l["source_job_id"] == job_id]
-    attachments = [f for f in idx["files"] if f["job_id"] == job_id]
-    file_mentions = []
-    for f in attachments:
-        for l in idx["links"]:
-            if (l["target"]["type"] == "file"
-                    and l["target"]["id"] == f["update_id"]
-                    and l["source_job_id"] != job_id):
-                file_mentions.append({**l, "file_name": f["name"]})
-    children = [{"id": j["id"], "title": j["title"], "kind": j.get("kind"),
-                 "status": j["status"], "to_agent": j["to_agent"]}
-                for j in idx["jobs"] if j.get("parent_id") == job_id]
-    return {"job": {k: job.get(k) for k in
-                    ("id", "title", "kind", "status", "parent_id",
-                     "to_agent", "from_agent")},
-            "breadcrumb": _ancestors(job, idx["job_by_id"]),
-            "backlinks": inbound, "outbound": outbound,
-            "attachments": attachments, "file_mentions": file_mentions,
-            "children": children}
+    return _graph.backlinks_payload(job_id, db_fn=db)
+
 
 def graph_payload(goal_id=None, agent_id=None):
-    with db() as conn:
-        idx = _link_index(conn)
-    jobs = [j for j in idx["jobs"] if j["status"] != "cancelled"]
-    if goal_id:
-        keep = set()
-        stack = [goal_id]
-        children = {}
-        for j in jobs:
-            children.setdefault(j.get("parent_id"), []).append(j["id"])
-        while stack:
-            cur = stack.pop()
-            if cur in keep:
-                continue
-            keep.add(cur)
-            stack.extend(children.get(cur, []))
-        jobs = [j for j in jobs if j["id"] in keep]
-    if agent_id:
-        jobs = [j for j in jobs
-                if j["to_agent"] == agent_id or j["from_agent"] == agent_id]
-    job_ids = {j["id"] for j in jobs}
-    nodes, edges, seen_edges = [], [], set()
-    def add_edge(src, dst, kind):
-        key = (src, dst, kind)
-        if src == dst or key in seen_edges:
-            return
-        seen_edges.add(key)
-        edges.append({"source": src, "target": dst, "kind": kind})
-    for j in jobs:
-        nodes.append({"id": f"job:{j['id']}", "type": "job",
-                      "job_id": j["id"], "label": f"#{j['id']} {j['title']}",
-                      "kind": j.get("kind"), "status": j["status"],
-                      "agent": j["to_agent"]})
-        if j.get("parent_id") in job_ids:
-            add_edge(f"job:{j['parent_id']}", f"job:{j['id']}", "parent")
-        try:
-            blockers = json.loads(j.get("blocked_by") or "[]")
-        except (ValueError, TypeError):
-            blockers = []
-        for b in blockers:
-            if b in job_ids:
-                add_edge(f"job:{b}", f"job:{j['id']}", "blocked_by")
-    agent_ids = {j["to_agent"] for j in jobs} | {j["from_agent"] for j in jobs}
-    if agent_id:
-        agent_ids.add(agent_id)
-    for a in idx["agents"]:
-        if a["id"] in agent_ids:
-            nodes.append({"id": f"agent:{a['id']}", "type": "agent",
-                          "agent_id": a["id"],
-                          "label": f"{a.get('icon') or '🤖'} {a['name']}"})
-    for j in jobs:
-        add_edge(f"agent:{j['to_agent']}", f"job:{j['id']}", "assigned")
-    file_nodes = set()
-    for f in idx["files"]:
-        if f["job_id"] in job_ids:
-            fid = f"file:{f['update_id']}"
-            if fid not in file_nodes:
-                file_nodes.add(fid)
-                nodes.append({"id": fid, "type": "file",
-                              "update_id": f["update_id"],
-                              "job_id": f["job_id"],
-                              "label": f"📎 {f['name']}"})
-            add_edge(f"job:{f['job_id']}", fid, "attachment")
-    node_ids = {n["id"] for n in nodes}
-    for l in idx["links"]:
-        src_job = l.get("source_job_id")
-        if src_job not in job_ids:
-            continue
-        t = l["target"]
-        if t["type"] == "job" and t["id"] in job_ids:
-            add_edge(f"job:{src_job}", f"job:{t['id']}", "wiki")
-        elif t["type"] == "file":
-            fid = f"file:{t['id']}"
-            if fid in node_ids:
-                add_edge(f"job:{src_job}", fid, "wiki")
-        elif t["type"] == "agent" and f"agent:{t['id']}" in node_ids:
-            add_edge(f"job:{src_job}", f"agent:{t['id']}", "wiki")
-    return {"nodes": nodes, "edges": edges}
-
-
+    return _graph.graph_payload(
+        goal_id=goal_id, agent_id=agent_id, db_fn=db)
 
 
 def record_usage(agent_id, body):
@@ -2580,6 +1460,30 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path.startswith("/static/"):
+                rel = unquote(path[len("/static/"):])
+                if (not rel or rel.startswith("/") or "\\" in rel
+                        or "\x00" in rel or ".." in Path(rel).parts):
+                    return self.send_json(404, {"error": "not found"})
+                static_root = (BASE / "static").resolve()
+                target = (static_root / rel).resolve()
+                ctype = {
+                    ".css": "text/css; charset=utf-8",
+                    ".js": "text/javascript; charset=utf-8",
+                }.get(target.suffix.lower())
+                if (not ctype or target == static_root
+                        or not target.is_relative_to(static_root)
+                        or not target.is_file()):
+                    return self.send_json(404, {"error": "not found"})
+                body = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -3844,120 +2748,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def create_agent_record(agent_id, name, role, dept, icon, tf=None):
-    """Insert an agent and issue a token. Returns token, or None if the
-    agent already exists (its token stays whatever it was)."""
-    token = secrets.token_urlsafe(32)
-    with _lock:
-        with db() as conn:
-            if conn.execute("SELECT 1 FROM agents WHERE id=?",
-                            (agent_id,)).fetchone():
-                return None
-            conn.execute(
-                "INSERT INTO agents(id,name,role,department,parent_id,icon,tf)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (agent_id, name, role, dept, "coordinator", icon, tf))
-        tokens = load_tokens()
-        tokens[agent_id] = token
-        tmp = TOKENS_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(tokens, indent=2))
-        tmp.chmod(0o600)
-        tmp.replace(TOKENS_PATH)
-    return token
+    return _demo.create_agent_record(
+        sys.modules[__name__], agent_id, name, role, dept, icon, tf=tf)
 
 
 def insert_job(from_agent, to_agent, title, kind, parent_id=None,
                acceptance=None, tf=None, status="pending", body=""):
-    ts = now_iso()
-    with _lock, db() as conn:
-        cur = conn.execute(
-            "INSERT INTO jobs(from_agent,to_agent,title,body,status,"
-            "created_at,updated_at,parent_id,kind,sprint,points,acceptance,tf)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (from_agent, to_agent, title, body, status, ts, ts, parent_id,
-             kind, "이번 스프린트", 3, acceptance, tf))
-        return cur.lastrowid
+    return _demo.insert_job(
+        sys.modules[__name__], from_agent, to_agent, title, kind,
+        parent_id=parent_id, acceptance=acceptance, tf=tf,
+        status=status, body=body)
 
 
 def seed_demo():
-    """GW_DEMO=1: sample team + work so the inbox screenshots itself."""
-    with db() as conn:
-        if conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
-            return
-    tpl = TEMPLATES.get("video")
-    if not tpl:
-        return
-    for aid, name, role, dept, icon in tpl["agents"]:
-        with _lock, db() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO agents(id,name,role,department,"
-                "parent_id,icon,tf,status,last_seen) VALUES(?,?,?,?,?,?,?,?,?)",
-                (aid, name, role, dept, "coordinator", icon, tpl["tf"],
-                 "working" if aid in ("video-editor", "video-maker") else "idle",
-                 now_iso()))
-    goal = insert_job("owner", "coordinator", tpl["goal"][0], "goal",
-                      acceptance=tpl["goal"][2], tf=tpl["tf"], status="running")
-    story_ids = {}
-    for etitle, eagent, eacc, stories in tpl["epics"]:
-        epic = insert_job("coordinator", eagent, etitle, "epic", goal,
-                          eacc, tpl["tf"], status="running")
-        for stitle, sagent, sacc, tasks in stories:
-            story = insert_job("coordinator", sagent, stitle, "story", epic,
-                               sacc, tpl["tf"], status="running")
-            story_ids[stitle] = story
-            for ttitle, tagent in tasks:
-                insert_job(sagent, tagent, ttitle, "task", story,
-                           tf=tpl["tf"], status="pending")
-    blocks = [
-        ("EP01 편집·검수", "video-editor", "decision",
-         "썸네일 A안 vs B안, 어느 쪽으로 갈까요?",
-         "A안: 얼굴 클로즈업 (클릭률 강점)\nB안: 제목 타이포 중심 (정보 전달 강점)\n권장안: A안 — 첫 영상은 후킹이 우선이에요.", "open"),
-        ("EP01 소재 제작", "video-voice", "blocker",
-         "내레이션 음원 라이선스 확인 필요",
-         "상업 이용 가능 여부가 약관에서 애매해요. 확인 전까지 음성 소재가 멈춰 있어요. 필요한 것: 라이선스 확인 또는 대체 음원 승인.", "open"),
-        ("EP01 기획·구성 확정", "video-planner", "output",
-         "EP01 구성표 v2", "장면 12개, 예상 길이 8분. 후킹 구간을 앞당겼어요.", "open"),
-        ("EP01 기획·구성 확정", "video-writer", "answer",
-         "대본 분량 질문 답변", "내레이션 기준 8분 분량으로 맞췄고, 자막용 축약본도 같이 준비했어요.", "open"),
-        ("EP01 소재 제작", "video-image", "opinion",
-         "키 비주얼 톤 제안", "채도를 낮춘 시네마틱 톤을 권장해요. 시리즈 전체 인상이 통일돼요.", "open"),
-    ]
-    with _lock, db() as conn:
-        for stitle, agent, utype, title, body, status in blocks:
-            conn.execute(
-                "INSERT INTO job_updates(job_id,agent,type,title,body,status,"
-                "created_at) VALUES(?,?,?,?,?,?,?)",
-                (story_ids[stitle], agent, utype, title, body, status, now_iso()))
-    # Enrich demo so /insights shows real bottlenecks: a decision waiting
-    # 2 days, an overdue task, a dependency wait, finished work for the
-    # 7-day trend, and one unsplit story.
-    now = datetime.now(timezone.utc).astimezone()
-    def ago(days):
-        return (now - timedelta(days=days)).isoformat(timespec="seconds")
-    with _lock, db() as conn:
-        conn.execute("UPDATE job_updates SET created_at=? WHERE type='decision'",
-                     (ago(2),))
-        conn.execute("UPDATE jobs SET due_date=? WHERE title='내레이션 녹음·생성'",
-                     ((now - timedelta(days=1)).date().isoformat(),))
-        conn.execute("UPDATE jobs SET status='done', finished_at=?,"
-                     " updated_at=? WHERE title IN"
-                     " ('콘셉트와 후킹 문장 제안','장면별 구성표 작성')",
-                     (ago(1), ago(1)))
-        conn.execute("UPDATE jobs SET status='done', finished_at=?,"
-                     " updated_at=? WHERE title='키 비주얼 이미지 생성'",
-                     (ago(3), ago(3)))
-        scene = conn.execute("SELECT id FROM jobs WHERE"
-                             " title='장면 영상 생성'").fetchone()[0]
-        conn.execute("UPDATE jobs SET blocked_by=? WHERE"
-                     " title='컷 편집과 자막'", (json.dumps([scene]),))
-    with db() as conn:
-        epic_id = conn.execute(
-            "SELECT parent_id FROM jobs WHERE id=?",
-            (story_ids["EP01 기획·구성 확정"],)).fetchone()[0]
-    insert_job("coordinator", "video-planner", "EP02 소재 아이디어 모으기",
-               "story", epic_id, "아이디어 10개와 우선순위가 정리됨",
-               tpl["tf"], status="pending")
-    post_message("coordinator", None,
-                 "데모 모드예요. 인박스에서 결정 대기·멈춤·아웃풋·답변을 한눈에 보세요.")
+    return _demo.seed_demo(sys.modules[__name__])
 
 
 def main():

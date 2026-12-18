@@ -1,7 +1,8 @@
-const CACHE = "gw-shell-v31";
+const CACHE = "gw-shell-v32";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c =>
-    c.addAll(["/dashboard", "/manifest.webmanifest", "/icon-192.png"])));
+    c.addAll(["/dashboard", "/static/dashboard.css", "/static/graph.js",
+              "/manifest.webmanifest", "/icon-192.png"])));
   self.skipWaiting();
 });
 self.addEventListener("activate", e => e.waitUntil(
@@ -13,7 +14,7 @@ self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" ||
       ["/agents", "/jobs", "/collab", "/whoami", "/files", "/updates", "/export", "/svc", "/session", "/links", "/graph", "/pair", "/admin"]
         .some(p => url.pathname.startsWith(p))) return;
-  const req = (url.pathname === "/" || url.pathname === "/dashboard" || url.pathname === "/sw.js")
+  const req = (url.pathname === "/" || url.pathname === "/dashboard" || url.pathname === "/sw.js" || url.pathname.startsWith("/static/"))
     ? new Request(e.request, {cache: "no-store"}) : e.request;
   e.respondWith(fetch(req).then(r => {
     const copy = r.clone();
