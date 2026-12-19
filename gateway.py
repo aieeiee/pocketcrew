@@ -30,6 +30,39 @@ from urllib.parse import parse_qs, urlparse
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("GW_DB", BASE / "gateway.db"))
 TOKENS_PATH = Path(os.environ.get("GW_TOKENS_FILE", BASE / "tokens.json"))
+
+def _data_dir():
+    """Directory for mutable runtime state (files/, .session-secret).
+    Uses GW_DATA_DIR when set, otherwise DB_PATH.parent so containerized runs
+    (/data/gateway.db) write inside the writable volume while local installs
+    (BASE/gateway.db) keep the exact same directory layout."""
+    override = os.environ.get("GW_DATA_DIR")
+    return Path(override) if override else DB_PATH.parent
+
+
+def _resolve_stored_file(rel_path):
+    """Resolve an uploaded file path safely under _data_dir() (falling back to
+    BASE for legacy records), preventing directory traversal."""
+    if not rel_path:
+        return None
+    rel = Path(rel_path)
+    if rel.is_absolute():
+        return None
+    roots = [_data_dir().resolve()]
+    base_resolved = BASE.resolve()
+    if base_resolved not in roots:
+        roots.append(base_resolved)
+    fallback = None
+    for root in roots:
+        candidate = (root / rel).resolve()
+        if root not in candidate.parents:
+            continue
+        if candidate.exists():
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
+
 PORT = int(os.environ.get("GW_PORT", "8787"))
 BINDS = [b.strip() for b in os.environ.get("GW_BIND", "127.0.0.1").split(",") if b.strip()]
 DEMO = os.environ.get("GW_DEMO") == "1"  # read-only sample data, no auth
@@ -55,7 +88,7 @@ def _harden_db_files():
 def _harden_sensitive_files():
     _harden_db_files()
     _private_file(TOKENS_PATH)
-    _private_file(BASE / ".session-secret")
+    _private_file(_data_dir() / ".session-secret")
     for pattern in ("*.db.bak*",):
         for path in BASE.glob(pattern):
             _private_file(path)
@@ -68,7 +101,7 @@ def _harden_sensitive_files():
         for path in backups.glob("*"):
             if path.is_file():
                 _private_file(path)
-    files_dir = BASE / "files"
+    files_dir = _data_dir() / "files"
     if files_dir.is_dir():
         try:
             files_dir.chmod(0o700)
@@ -2586,19 +2619,25 @@ def export_obsidian_zip(jobs):
 # Mobile browsers/PWAs cannot attach Bearer tokens to plain navigations or
 # downloads, and blob: downloads are unreliable there. A signed session
 # cookie lets direct links (file download, proxied local services) work.
-SESSION_SECRET_PATH = BASE / ".session-secret"
+SESSION_SECRET_PATH = None  # None = resolve under _data_dir() at call time
+
+
+def _session_secret_path():
+    return SESSION_SECRET_PATH if SESSION_SECRET_PATH is not None else (_data_dir() / ".session-secret")
 PROXY_SERVICES = {18188: ("127.0.0.1", 18188)}  # allowlist: ComfyUI
 
 def _session_secret():
+    path = _session_secret_path()
     try:
-        return SESSION_SECRET_PATH.read_bytes().strip()
+        return path.read_bytes().strip()
     except OSError:
         secret = secrets.token_bytes(32)
         try:
-            fd = os.open(SESSION_SECRET_PATH,
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path,
                          os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            return SESSION_SECRET_PATH.read_bytes().strip()
+            return path.read_bytes().strip()
         with os.fdopen(fd, "wb") as fh:
             fh.write(secret)
         return secret
@@ -4226,9 +4265,10 @@ class Handler(BaseHTTPRequestHandler):
         name = Path(qs.get("name", ["file"])[0]).name[:120] or "file"
         title = qs.get("title", [name])[0][:300]
         data = self.rfile.read(length)
-        folder = BASE / "files" / str(job_id)
+        data_root = _data_dir()
+        folder = data_root / "files" / str(job_id)
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for private_dir in (BASE / "files", folder):
+        for private_dir in (data_root / "files", folder):
             try:
                 private_dir.chmod(0o700)
             except OSError:
@@ -4248,7 +4288,7 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO job_updates(job_id,agent,type,title,body,file_name,"
                 "file_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (job_id, agent, "output", title, f"파일 업로드 ({len(data)} bytes)",
-                 dest.name, str(dest.relative_to(BASE)), now_iso()))
+                 dest.name, str(dest.relative_to(data_root)), now_iso()))
             uid = cur.lastrowid
         post_message(agent, job["from_agent"] if agent != job["from_agent"]
                      else job["to_agent"],
@@ -4274,8 +4314,8 @@ class Handler(BaseHTTPRequestHandler):
                 " ORDER BY u.id DESC LIMIT 500")]
         out = []
         for r in rows:
-            path = (BASE / r["file_path"]).resolve()
-            if BASE.resolve() not in path.parents:
+            path = _resolve_stored_file(r["file_path"])
+            if path is None:
                 continue
             ext = path.suffix.lower()
             fkind = next((k for k, v in exts.items() if ext in v), "etc")
@@ -4301,8 +4341,8 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM job_updates WHERE id=?", (update_id,)).fetchone())
         if row is None or not row.get("file_path"):
             return self.send_json(404, {"error": "file not found"})
-        path = (BASE / row["file_path"]).resolve()
-        if BASE.resolve() not in path.parents or not path.exists():
+        path = _resolve_stored_file(row["file_path"])
+        if path is None or not path.exists():
             return self.send_json(404, {"error": "file not found"})
         import mimetypes, urllib.parse
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
