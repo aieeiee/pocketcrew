@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 컨트리뷰터 초대 신청
+    url: https://node.aiee.app/form/pocketcrew-invite
+    about: PocketCrew 개발·문서·디자인·테스트에 함께하고 싶다면 신청해 주세요.

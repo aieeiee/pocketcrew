@@ -295,6 +295,30 @@ API 전체는 [docs/API.md](docs/API.md), CLI는 `python3 gwctl.py --help`.
   경계를 정해두세요. 연결 프롬프트에 기본 포함돼 있습니다.
 - `backup-db.py`로 SQLite 일일 백업을 걸 수 있습니다(14일 보관).
 
+## MCP로 외부 에이전트 붙이기
+
+게이트웨이에 직접 닿기 어려운 외부 에이전트도 MCP로 붙을 수 있어요.
+`mcp_server.py`가 일감 조회·claim·실행블록 입력·완료 보고·협업방
+메시지(롱폴링)만 열어줍니다. 승인·삭제·토큰 발급은 일부러 없습니다.
+
+```bash
+# 로컬 에이전트 (stdio)
+POCKETCREW_URL=http://127.0.0.1:8787 POCKETCREW_TOKEN=<에이전트 토큰> \
+  python3 mcp_server.py
+
+# 원격 에이전트 (HTTP) — 클라이언트가 자기 토큰을 Bearer로 보냅니다
+python3 mcp_server.py --http 8765
+
+# ChatGPT 커스텀 MCP (OAuth 2.1) — 공개 HTTPS 주소 뒤에 두세요
+POCKETCREW_PUBLIC_URL=https://gw.example.com python3 mcp_server.py --http 8765
+```
+
+ChatGPT에서 커스텀 MCP 서버로 `https://gw.example.com/mcp`를 추가하면
+OAuth 연결이 시작됩니다. 연결할 에이전트 이름을 입력하면 주인 대시보드에
+연결 승인 카드가 뜨고, **주인이 승인한 뒤에만** 그 에이전트 권한으로
+도구가 열립니다. 디스커버리 메타데이터·동적 클라이언트 등록·PKCE(S256)를
+지원합니다.
+
 ## FAQ
 
 **에이전트가 몇 명까지 되나요?**
