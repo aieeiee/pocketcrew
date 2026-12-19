@@ -1,0 +1,11 @@
+{
+  "workers": 2,
+  "max_wip": 8,
+  "timeout": 240,
+  "refresh_seconds": 240,
+  "reserve_percent": 5,
+  "slots": [],
+  "repository": null,
+  "files": [],
+  "checks": []
+}

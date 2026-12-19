@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>PocketCrew</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/screen.css">
+<script src="/screen.js" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <symbol id="slots" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2.5"/><rect x="3" y="14" width="18" height="6" rx="2.5"/><path d="M7 7.5h2m-2 9.5h2"/></symbol>
+ <symbol id="tasks" viewBox="0 0 24 24"><path d="m3 6 2 2 4-4m-6 9 2 2 4-4m4-5h8m-8 7h8M3 20h18"/></symbol>
+ <symbol id="device" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+ <symbol id="cancel" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+ <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 14.2A9 9 0 1 1 9.8 3.2a7.3 7.3 0 0 0 11 11Z"/></symbol>
+ <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
+ <symbol id="sync" viewBox="0 0 24 24"><path d="M20 9a8 8 0 1 0 .2 5M20 4v5h-5"/></symbol>
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+ <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.7"/><path d="m16 16 5 5"/></symbol>
+ <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</defs>
+</svg>
+<svg id="sky" viewBox="0 0 1440 960" preserveAspectRatio="xMidYMid slice" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="ice" x1=".04" y1=".1" x2=".9" y2=".9"><stop stop-color="var(--sky-a)"/><stop offset=".48" stop-color="var(--sky-b)"/><stop offset="1" stop-color="var(--sky-c)"/></linearGradient>
+ <linearGradient id="sea" x1=".07" y1=".05" x2=".96" y2=".76"><stop stop-color="var(--wave-a)"/><stop offset=".46" stop-color="var(--wave-b)"/><stop offset=".94" stop-color="var(--wave-c)"/></linearGradient>
+ <linearGradient id="edge" x1=".2" y1=".8" x2=".75" y2=".1"><stop stop-color="var(--sky-b)" stop-opacity=".1"/><stop offset=".8" stop-color="var(--sky-a)" stop-opacity=".55"/><stop offset="1" stop-color="var(--shine)" stop-opacity=".85"/></linearGradient>
+ <radialGradient id="pearl"><stop stop-color="var(--shine)" stop-opacity=".9"/><stop offset="1" stop-color="var(--shine)" stop-opacity="0"/></radialGradient>
+</defs>
+<path fill="url(#ice)" d="M0 0h1440v960H0z"/>
+<ellipse cx="1140" cy="12" rx="500" ry="480" fill="url(#pearl)"/>
+<path fill="url(#sea)" opacity=".68" d="M-40 422C368 372 497 78 793-46H-40Z"/>
+<path fill="url(#edge)" d="M-20 365C236 321 453 143 561-30H-20Z"/>
+<path fill="url(#sea)" d="M-60 881C368 368 947 1089 1510 193v870H-60Z"/>
+<path fill="url(#edge)" d="M-60 889C290 372 892 1111 1510 206v857H-60Z"/>
+<path fill="url(#sea)" opacity=".78" d="M40 1050C453 581 971 1139 1509 355v720Z"/>
+<path fill="url(#edge)" d="M510 1030C927 856 1132 978 1488 490v530Z"/>
+</svg>
+<div class="frame">
+<header>
+ <div class="brand">
+  <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+   <defs><linearGradient id="fold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4dccff"/><stop offset=".58" stop-color="#0077f6"/><stop offset="1" stop-color="#3e33c7"/></linearGradient></defs>
+   <path fill="url(#fold)" d="M3 7a4 4 0 0 1 4-4h22a4 4 0 0 1 4 4v11a15 15 0 0 1-30 0z"/>
+   <path fill="white" opacity=".28" d="M4 6q15 23 29 5V7a4 4 0 0 0-4-4H7q-2 0-3 3Z"/>
+   <path stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" d="m10 13 8 7 8-7" fill="none"/>
+  </svg>PocketCrew
+ </div>
+ <nav aria-label="화면">
+  <canvas id="lens" aria-hidden="true"></canvas><span class="thumb"></span>
+  <button type="button" id="deviceView" aria-pressed="true"><svg class="i"><use href="#device"/></svg>기기</button>
+  <button type="button" id="slotView" aria-pressed="false"><svg class="i"><use href="#slots"/></svg>슬롯</button>
+  <button type="button" id="taskView" aria-pressed="false"><svg class="i"><use href="#tasks"/></svg>작업</button>
+ </nav>
+ <div class="actions">
+  <button type="button" id="syncBtn" class="glass icon" aria-label="새로고침" title="새로고침"><svg class="i"><use href="#sync"/></svg></button>
+  <button type="button" id="themeBtn" class="glass icon"><svg class="i"><use href="#moon"/></svg></button>
+ </div>
+</header>
+<section id="brief" class="glass" aria-label="확인할 항목" hidden></section>
+<main id="surface" class="glass" aria-busy="true">
+ <aside hidden><h2 id="groupTitle"></h2><div id="filters"></div><div id="peerBadge" hidden></div><select id="narrowFilter" aria-label="목록 필터"></select></aside>
+ <section id="content">
+  <section id="taskPanel" hidden aria-labelledby="taskPanelTitle">
+   <div class="formHead">
+    <button class="icon" id="briefBack" type="button" aria-label="요약 목록으로 돌아가기" hidden><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></button>
+    <h2 tabindex="-1" id="taskPanelTitle"></h2>
+    <button class="icon" id="taskReload" type="button" aria-label="작업 새로고침"><svg class="i" aria-hidden="true"><use href="#sync"/></svg></button>
+    <button class="icon" id="taskClose" type="button" aria-label="상세 접기"><svg class="i" aria-hidden="true"><use href="#cancel"/></svg></button>
+   </div>
+   <div id="taskNotice" role="status"></div>
+   <div id="taskAlert" role="alert"></div>
+   <fieldset id="taskBody"></fieldset>
+  </section>
+  <section id="devicePanel" aria-labelledby="deviceTitle" hidden>
+   <div class="deviceHead">
+    <div><h1 id="deviceTitle"></h1><p id="deviceMeta"></p></div>
+    <button id="discover" class="primary" type="button"><svg class="i"><use href="#search"/></svg><span id="discoverText">기기 확인</span></button>
+   </div>
+   <section id="bootstrap" aria-label="이 컴퓨터와 직접 연결">
+    <details id="machineTools">
+     <summary><span id="machineName">이 컴퓨터 확인 중…</span><span id="toolCount"></span></summary>
+     <p id="machineResources"></p>
+     <div id="toolList"></div>
+    </details>
+    <div class="pairHeader">
+     <h2>직접 연결</h2>
+     <span id="pairPhase" role="status"></span>
+    </div>
+    <p id="pairScope"></p>
+    <div id="pairActions" class="pairRow">
+     <button id="makeInvite" class="pairAction" type="button">초대 만들기</button>
+     <button id="acceptInvite" class="pairAction" type="button">초대로 연결</button>
+    </div>
+    <div id="pairStep" hidden></div>
+    <div id="pairError" role="alert"></div>
+    <div id="pairedDevices"></div>
+    <div id="startupSetting" hidden></div>
+    <details id="recentPeers" hidden>
+     <summary>최근 연결</summary>
+     <div id="peerHistory"></div>
+    </details>
+   </section>
+   <div id="deviceFeedback" role="status"></div>
+   <div id="enrollment" hidden>
+    <div id="routeHeading"></div>
+    <div class="routeLine">
+     <select id="routePicker" aria-label="연결 경로" aria-describedby="routeFeedback"></select>
+     <div id="routeFeedback" role="status" aria-atomic="true"></div>
+     <button type="button" class="primary" id="enrollAction" aria-describedby="routeFeedback"></button>
+     <button type="button" class="primary" id="install" aria-describedby="routeFeedback" hidden><svg class="i" aria-hidden="true"><use href="#download"/></svg>설치하고 등록</button>
+    </div>
+   </div>
+   <div id="inventory"></div>
+  </section>
+  <div class="toolbar" hidden>
+   <h1 id="title"></h1><span class="spacer"></span>
+   <label class="search"><svg class="i"><use href="#search"/></svg><input type="search" placeholder="검색" id="query" aria-label="목록 검색" autocomplete="off"></label>
+   <button id="add" class="primary"><svg class="i"><use href="#device"/></svg>기기 보기</button>
+  </div>
+  <div id="list"></div>
+  <div class="blank" hidden>
+   <div class="art" aria-hidden="true"><div></div><div></div><div><svg class="i"><use href="#slots"/></svg></div></div>
+   <h1 id="emptyTitle"></h1><p id="emptyText"></p>
+   <button class="primary" id="first"><svg class="i"><use href="#device"/></svg>기기 보기</button>
+   <details id="firstTask" hidden>
+    <summary>첫 작업 등록 방법</summary>
+    <p>기기에서 공식 CLI를 연결하고 슬롯 상태를 확인하세요. 같은 작업 장부에 연결한 리드 대화에서 작업 내용과 완료 기준을 알려 주세요.</p>
+    <button id="setupSlots" type="button">기기 보기</button>
+   </details>
+  </div>
+ </section>
+</main>
+<footer><span id="lead"></span><span id="stamp"></span></footer>
+</div>
+<section id="connection" aria-labelledby="slotTitle" aria-describedby="connectionScope" hidden>
+ <div class="formHead">
+  <div><h2 id="slotTitle"></h2><p id="slotAlias" hidden></p></div>
+  <button type="button" class="icon" id="connectionClose" aria-label="닫기"><svg class="i" aria-hidden="true"><use href="#cancel"/></svg></button>
+ </div>
+ <div id="connectionProgress" role="status"></div>
+ <div id="connectionError" role="alert"></div>
+ <fieldset id="connectionControls">
+  <div id="connected" hidden>
+   <div class="endpointLine">
+    <div><strong id="endpointName"></strong><p id="endpointLocation"></p></div>
+    <button class="primary" type="button" id="probe"><svg class="i" aria-hidden="true"><use href="#sync"/></svg>상태 확인</button>
+   </div>
+   <div id="connectionStatus"></div>
+   <p id="statusHint"></p>
+   <div id="quota"></div>
+   <details class="disclosure" id="modelInfo" hidden>
+    <summary><span id="modelCount"></span><svg class="i arrow" aria-hidden="true"><use href="#arrow"/></svg></summary>
+    <div id="models"></div>
+   </details>
+   <details class="disclosure" id="loginHelp">
+    <summary>로그인 방법<svg class="i arrow" aria-hidden="true"><use href="#arrow"/></svg></summary>
+    <p id="loginHint"></p>
+    <code id="loginExample" hidden>crew-run login --provider "NAME" --number N</code>
+   </details>
+   <div class="manage">
+    <button id="editConnection" type="button">연결 변경</button>
+    <button id="unbind" type="button" aria-describedby="unbindNote">연결 해제</button>
+   </div>
+   <p id="unbindNote">연결을 해제해도 슬롯과 CLI 로그인은 유지됩니다.</p>
+  </div>
+  <form id="configure" autocomplete="off">
+   <label for="endpoint">기기에서 확인한 CLI</label>
+   <select id="endpoint" required></select>
+   <p id="endpointHelp"></p>
+   <button class="textButton" id="findDevice" type="button">기기 보기</button>
+   <div class="saveActions">
+    <button id="cancelEdit" type="button" hidden>취소</button>
+    <button id="bind" class="primary" type="submit">연결 저장</button>
+   </div>
+  </form>
+ </fieldset>
+ <p id="connectionScope">같은 슬롯 장부를 쓰는 모든 프로젝트에 적용됩니다. 로그인과 한도는 실행 위치의 사용자 기준입니다.</p>
+</section>
+<div id="notice" role="status"></div>
+</body>
+</html>

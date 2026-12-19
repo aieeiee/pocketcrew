@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PocketCrew · 운영 보드</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;color:#202e31;background:#f4f6f5;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+header{background:#0c3538;color:white}main,nav{max-width:1150px;margin:auto;padding:24px}
+nav,.row,.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}nav{padding-block:14px}
+.logo{display:grid;place-items:center;background:#abf2c6;color:#0c3538;border-radius:12px;width:36px;height:36px;font-size:21px;font-weight:900}
+nav strong{font-size:19px;margin-right:auto}nav button{background:transparent;border:1px solid #789796}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px;margin-right:auto}h2{font-size:18px;letter-spacing:-.5px;margin-bottom:12px}
+p,small,time{font-size:14px;color:#536769}button,input,select{font:inherit;min-height:44px;border-radius:9px;padding:8px 13px;border:1px solid #b7c6c6}
+button{background:#006654;color:white;cursor:pointer;font-weight:600;border-color:transparent}
+button:hover{filter:brightness(1.15)}button:disabled{cursor:wait;opacity:.55}
+input,select{width:100%;background:white;color:inherit;font-size:16px}
+label{display:grid;gap:4px;margin:12px 0;font-size:14px;font-weight:600}
+section,article{margin-top:16px;padding:20px;background:white;border:1px solid #dfe6e3;border-radius:16px;min-width:0}
+#login{max-width:425px;margin:9vh auto}#login button,#create button{width:100%}
+.grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(290px,1fr);gap:16px}
+.grid>div,.row>*{min-width:0}.row{justify-content:space-between}.item{border-top:1px solid #e2e9e7;padding:13px 0;display:grid;gap:5px}
+.item:last-child{padding-bottom:0}.tag{font-size:13px;color:#385558;background:#edf2f2;border-radius:12px;padding:3px 10px}
+.ok{color:#006353;background:#dcf6e8}.attention{background:#fff1d9;color:#8a4600}.active{color:#354bab;background:#edf0fc}
+#message{position:sticky;top:6px;z-index:1;border-radius:10px;padding:10px;margin:10px 0}#message:empty{display:none}
+#inbox{border-left:4px solid #cc7b15}.secondary{color:#8b2316;background:#fff1ee}
+#summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+article{padding:14px}article b{font-size:26px;display:block;line-height:1.3;font-variant-numeric:tabular-nums}
+progress{width:100%;height:10px;accent-color:#008569}summary{cursor:pointer}code{font-size:13px}
+@media(max-width:750px){main,nav{padding:13px}.grid{display:block}section{padding:15px}#summary{gap:5px}article{padding:9px 6px;border-radius:10px}article small{font-size:12px}article b{font-size:21px}h1{font-size:22px}}
+</style>
+<header><nav><span class="logo" aria-hidden="true">P</span><strong>PocketCrew</strong><button id="logout" hidden>연결 해제</button></nav></header>
+<main>
+<div id="message" role="status"></div>
+<section id="login">
+<h1>운영 보드 연결</h1>
+<p>소유자 토큰은 이 화면을 새로 열면 사라집니다.</p>
+<form id="connect" autocomplete="off">
+<label>소유자 토큰<input id="token" type="password" autocomplete="off" required></label>
+<button>연결하기</button>
+</form></section>
+<div id="board" hidden>
+<div class="row"><h1>운영 보드</h1><time id="stamp"></time><button id="refresh">새로고침</button></div>
+<div id="summary"></div>
+<section id="inbox" hidden><h2>결정이 필요한 작업</h2><div id="pending"></div></section>
+<div class="grid">
+<div>
+<section><h2>작업 현황</h2><div id="tasks"></div></section>
+<section><h2>병합 현황</h2><div id="merges"></div></section>
+</div>
+<div>
+<section><h2>워커와 구독 잔량</h2><div id="workers"></div></section>
+<section><h2>새 일감</h2>
+<form id="create">
+<label>종류<select id="kind"><option value="goal">목표</option><option value="epic">에픽</option><option value="story">스토리</option><option value="task">작업</option></select></label>
+<label id="parentLabel" hidden>상위 항목<select id="parent"></select></label>
+<label>제목<input id="title" required pattern=".*\S.*" placeholder="무엇을 완료해야 하나요?"></label>
+<label id="depsLabel" hidden>선행 작업 번호 (선택)<input id="deps" pattern="[0-9, ]*" placeholder="예시  3, 7"></label>
+<button>등록하기</button>
+</form></section>
+<section><h2>결정 기록</h2><div id="history"></div></section>
+</div></div></div></main>
+<script type="module">
+const $ = id => document.getElementById(id)
+const kinds = {goal:'목표',epic:'에픽',story:'스토리',task:'작업',review:'검수'}
+const statuses = {open:'열림',ready:'대기',running:'진행 중',reviewing:'검수 중',merge_ready:'병합 대기',decision:'결정 필요',done:'완료',cancelled:'취소'}
+let key = '', jobs = [], busy = false
+const date = stamp => stamp ? new Date(stamp*1000).toLocaleString('ko-KR') : '미확인'
+function el(tag, text='', style=''){
+    const node = document.createElement(tag)
+    node.textContent = text
+    node.className = style
+    return node
+}
+function row(...children){
+    const node = el('div','','row')
+    node.append(...children)
+    return node
+}
+function list(id,items,build,empty){
+    $(id).replaceChildren(...(items.length ? items.map(build) : [el('p',empty)]))
+}
+function jobCard(job){
+    const card = el('div','','item')
+    const style = ({done:'ok',running:'active',decision:'attention',reviewing:'active'})[job.status] || ''
+    card.append(row(el('strong','#'+job.id+' '+job.title),el('span',statuses[job.status] || job.status,'tag '+style)))
+    card.append(el('small',[kinds[job.kind],job.parent && '상위 #'+job.parent,
+        job.deps.length && '선행 #'+job.deps.join(', #'),job.worker].filter(Boolean).join(' · ')))
+    if(job.reason)card.append(el('p',job.reason))
+    if(job.commit){
+        const details = el('details')
+        details.append(el('summary','커밋 '+job.commit.slice(0,10)),el('code',job.base+' → '+job.commit))
+        card.append(details)
+    }
+    return card
+}
+function decision(job){
+    const card = jobCard(job)
+    const actions = el('div','','controls')
+    for(const [value,label] of [['retry','다시 배정'],['cancel','작업 취소']]){
+        const btn = el('button',label,value==='cancel'?'secondary':'')
+        btn.onclick = ()=>{
+            const reason = prompt('#'+job.id+' '+label+' 사유를 입력하세요.')
+            if(reason?.trim()) run({op:'decide',id:job.id,decision:value,reason:reason.trim()})
+        }
+        actions.append(btn)
+    }
+    card.append(actions)
+    return card
+}
+function options(){
+    const kind = $('kind').value
+    const parentKind = {epic:'goal',story:'epic',task:'story'}[kind]
+    const input = $('parent'), current = input.value
+    $('parentLabel').hidden = !parentKind
+    input.required = !!parentKind
+    $('depsLabel').hidden = kind!=='task'
+    $('deps').disabled = kind!=='task'
+    const choices = jobs.filter(j=>j.kind===parentKind && j.status==='open')
+    input.replaceChildren(new Option('상위 항목 선택',''),...choices.map(j=>new Option('#'+j.id+' '+j.title,j.id)))
+    if(choices.some(j=>String(j.id)===current))input.value=current
+}
+$('kind').onchange=options
+$('create').onsubmit=e=>{
+    e.preventDefault()
+    const kind = $('kind').value
+    const action = {op:'create',kind,title:$('title').value.trim()}
+    if(kind!=='goal')action.parent=Number($('parent').value)
+    if(kind==='task')action.deps=$('deps').value.split(/[, ]+/).filter(Boolean).map(Number)
+    run(action)
+}
+function render(state){
+    jobs = state.jobs
+    const now = Date.now()/1000
+    const pending = jobs.filter(j=>j.status==='decision')
+    const online = w=>now-w.seen<=120
+    const stats=[['연결 워커',state.workers.filter(online).length],['진행 중',jobs.filter(j=>j.status==='running').length],
+        ['결정 필요',pending.length],['병합 대기',jobs.filter(j=>j.status==='merge_ready').length]]
+    $('summary').replaceChildren(...stats.map(([label,count])=>{
+        const a=el('article')
+        a.append(el('small',label),el('b',count))
+        return a
+    }))
+    $('inbox').hidden=!pending.length
+    list('pending',pending,decision,'')
+    list('tasks',jobs,jobCard,'새 일감에서 첫 목표를 등록하세요.')
+    list('merges',jobs.filter(j=>j.kind==='task' && j.commit),jobCard,'제출된 변경이 없습니다.')
+    list('workers',state.workers,w=>{
+        const card=el('div','','item')
+        const fresh=online(w)
+        const meter=el('progress')
+        meter.max=100
+        meter.value=w.remaining
+        meter.setAttribute('aria-label',w.id+' 잔량')
+        card.append(row(el('strong',w.id),el('span',fresh?'연결됨':'응답 지연','tag '+(fresh?'ok':'attention'))),
+            el('small',w.machine+' · '+w.provider),meter,el('small','잔량 '+w.remaining+'% · 예약 '+w.reserve+'%'),
+            el('small','초기화 '+date(w.reset)),el('small','최근 보고 '+date(w.seen)))
+        return card
+    },'워커의 첫 상태 보고를 기다리고 있습니다.')
+    list('history',state.decisions.slice().reverse(),d=>{
+        const card=el('div','','item')
+        card.append(el('strong','#'+d.id+' '+(d.decision==='retry'?'재배정':'취소')),el('small',date(d.at)),el('p',d.reason))
+        return card
+    },'아직 결정한 항목이 없습니다.')
+    options()
+    $('stamp').textContent=new Date().toLocaleTimeString('ko-KR')+' 기준'
+    $('board').hidden=$('logout').hidden=false
+    $('login').hidden=true
+}
+async function request(action){
+    const params={headers:{Authorization:'Bearer '+key},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(12000)}
+    if(action){
+        params.method='POST'
+        params.headers['Content-Type']='application/json'
+        params.body=JSON.stringify(action)
+    }
+    const res=await fetch(action?'/action':'/state',params)
+    if(!res.ok){
+        if([401,403].includes(res.status))throw Error('소유자 토큰을 확인하세요.')
+        throw Error('요청 실패 ('+res.status+') '+(await res.text()).slice(0,240))
+    }
+    if(!action)return res.json()
+}
+async function run(action){
+    if(busy)return
+    busy=true
+    const msg=$('message')
+    msg.textContent=''
+    const buttons=document.querySelectorAll('button:not(#logout)')
+    buttons.forEach(b=>b.disabled=true)
+    let saved=false
+    try{
+        if(action){
+            await request(action)
+            saved=true
+            if(action.op==='create')$('title').value=$('deps').value=''
+        }
+        render(await request())
+        if(saved){
+            msg.className='ok'
+            msg.textContent='변경 사항을 저장했습니다.'
+        }
+    }catch(err){
+        msg.className='attention'
+        msg.textContent=(saved?'저장 후 조회 실패. ':action?'다시 시도하기 전에 상태를 확인하세요. ':'')+err.message
+        if($('board').hidden)key=''
+    }finally{
+        buttons.forEach(b=>b.disabled=false)
+        busy=false
+    }
+}
+$('connect').onsubmit=e=>{
+    e.preventDefault()
+    key=$('token').value.trim()
+    $('token').value=''
+    run()
+}
+$('refresh').onclick=()=>run()
+$('logout').onclick=()=>location.reload()
+setInterval(()=>{if(!document.hidden && !$('board').hidden && !document.activeElement.closest('#inbox'))run()},15000)
+</script>
+</html>
