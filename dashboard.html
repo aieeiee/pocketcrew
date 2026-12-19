@@ -2136,11 +2136,34 @@ async function addUpdate(id){
   }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 const resolvingSet=new Set(), decErrors={};
+const outputsExpanded=new Set();
+function toggleOutputs(slotId){
+  outputsExpanded.has(slotId)?outputsExpanded.delete(slotId):outputsExpanded.add(slotId);
+  render();
+  const el=visibleEl("out-more-"+slotId);
+  if(el) el.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
 function decErrorHtml(uid){
   const e=decErrors[uid];if(!e)return "";
+  if(e.conflict){
+    const btn=e.latest
+      ?`<button class="btn small" style="margin-left:8px"
+         onclick="goLatestDecision(${e.latest})">최신 결정으로 이동</button>`
+      :`<button class="btn small" style="margin-left:8px"
+         onclick="goDecisions()">결정 목록으로</button>`;
+    return `<div class="dec-error">⚠️ ${esc(e.msg)}${btn}</div>`;
+  }
   return `<div class="dec-error">⚠️ ${esc(e.msg)}
     <button class="btn small" style="margin-left:8px"
       onclick="resolveUpdate(${uid},'${e.status}','${e.src||""}')">다시 시도</button></div>`;
+}
+function goLatestDecision(uid){
+  switchView("inbox");
+  openDecisionId=uid;decisionInit=true;
+  render();renderInbox();
+  const el=visibleEl("dec-card-"+uid);
+  if(el)el.scrollIntoView({behavior:"smooth",block:"start"});
+  else{const box=document.getElementById("inbox");if(box)box.scrollIntoView({behavior:"smooth",block:"start"});}
 }
 async function resolveUpdate(uid,status,src){
   if(resolvingSet.has(uid))return;  // 중복 클릭 방지
@@ -2169,6 +2192,35 @@ async function resolveUpdate(uid,status,src){
     const el=openDecisionId&&visibleEl("dec-card-"+openDecisionId);
     if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){
+    if(e.status===409){
+      // 이미 다른 곳에서 처리된 결정·블로커: 재시도 버튼 없이 안내하고 목록을 갱신
+      const d=e.data||{};
+      const cur=d.status||d.current_status||"";
+      const label={approved:"승인됨",rejected:"반려됨",resolved:"해결됨",superseded:"대체됨"}[cur]||cur;
+      const latest=d.latest_open_decision_id||null;
+      let msg;
+      if(d.type==="blocker"){
+        msg="이미 처리된 항목입니다"+(label?` (현재 상태: ${label})`:"")+". 목록을 최신 상태로 갱신했어요.";
+      }else{
+        msg="이미 변경된 결정입니다"+(label?` (현재 상태: ${label})`:"")+". ";
+        if(cur==="approved") msg+="이미 승인된 결정이에요. 반려로 정정하려면 같은 일감에 새 의사결정을 등록해 주세요.";
+        else if(cur==="rejected") msg+="이미 반려된 결정이에요. 승인으로 정정하려면 같은 일감에 새 의사결정을 등록해 주세요.";
+        else if(cur==="superseded") msg+="다른 결정으로 대체된 결정이에요. 열린 최신 결정에서 답해 주세요.";
+        else msg+="정정이 필요하면 같은 일감에 새 의사결정을 등록해 주세요.";
+        if(latest&&latest!==uid) msg+=` 열린 최신 결정 #${latest}로 이동해요.`;
+      }
+      decErrors[uid]={msg,conflict:true,latest};
+      delete decDrafts[uid];
+      decisionFlash=msg;
+      toast("⚠️ "+(d.type==="blocker"?"이미 처리된 항목입니다":"이미 변경된 결정입니다"));
+      await refresh();
+      if(latest&&latest!==uid){openDecisionId=latest;decisionInit=true;}
+      render();renderInbox();
+      const target=(latest&&latest!==uid)?visibleEl("dec-card-"+latest):null;
+      if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
+      else{const box=document.getElementById("inbox");if(box)box.scrollIntoView({behavior:"smooth",block:"start"});}
+      return;
+    }
     const f=friendlyError(e);
     const msg=f.msg+" 결정은 아직 반영되지 않았어요. "+f.next;
     decErrors[uid]={msg,status,src:src||""};
@@ -2192,7 +2244,7 @@ async function downloadFile(uid,name){
   URL.revokeObjectURL(a.href);
 }
 function feedbackSection(j){
-  const fb=(j.feedback||[]).filter(m=>/\[(피드백|수정 요청|질문|쪼개기 요청|답변)\]/.test(m.body));
+  const fb=(j.feedback||[]).filter(m=>/\[(피드백|수정 요청|질문|쪼개기 요청|결과물 요청|답변)\]/.test(m.body));
   const open=openFb.has(j.id);
   const toggle=`<div class="fb"><button class="btn ghost small" onclick="toggleFb(${j.id})">💬 의견·질문${fb.length?" "+fb.length:""} ${open?"▴":"▾"}</button></div>`;
   if(!open) return toggle;
@@ -2681,21 +2733,74 @@ function descendantJobs(j){
     frontier=next;}
   return out;
 }
-const outputReqSet=new Set();
-async function requestOutput(jobId,btn){
-  if(outputReqSet.has(jobId))return;  // 중복 요청 방지
+const outputReqSet=new Set(); // in-flight guard only — released on completion/failure
+const OUTPUT_REREQUEST_AFTER_MS=24*60*60*1000; // long-unanswered: explicit re-request allowed after 24h
+const OUTPUT_REQ_MSG="[결과물 요청] 결정 전에 확인할 결과물(파일·링크·영상·문서)을 아웃풋 블록으로 올려줘. 결과물이 없으면 현재 상태와 남은 작업을 진행 블록으로 알려줘.";
+const OUTPUT_REREQ_MSG="[결과물 요청] 아직 결과물이 확인되지 않아 다시 요청해요. 결정 전에 확인할 결과물(파일·링크·영상·문서)을 아웃풋 블록으로 올려줘. 결과물이 없으면 현재 상태와 남은 작업을 진행 블록으로 알려줘.";
+function outputReqStatus(j){
+  // Server-derived state (GET /jobs → j.output_request: last request message time
+  // + followup job status). Survives refresh/re-render and matches across devices.
+  if(j.output_request!==undefined)return j.output_request;
+  const fb=(j.feedback||[]).filter(m=>new RegExp("^일감 #"+j.id+" \\[결과물 요청\\]").test(m.body||""));
+  if(!fb.length)return null;
+  const last=fb[fb.length-1];
+  const fups=(state.jobs||[]).filter(x=>x.source_job_id===j.id
+    &&/^\[(피드백 반영|이어받기)\]/.test(x.title||"")
+    &&((x.title||"").includes("결과물 아웃풋 제출")||(x.body||"").includes("[결과물 요청 지침]")))
+    .sort((a,b)=>a.id-b.id);
+  const f=fups[fups.length-1];
+  return {requested_at:last.created_at,request_count:fb.length,
+    followup_job_id:f?f.id:null,followup_status:f?f.status:null};
+}
+function fmtReqAt(iso){
+  const d=new Date(iso||"");if(isNaN(d))return "";
+  const p=n=>String(n).padStart(2,"0");
+  const hm=`${p(d.getHours())}:${p(d.getMinutes())}`;
+  const now=new Date();
+  return d.toDateString()===now.toDateString()?hm:`${d.getMonth()+1}/${d.getDate()} ${hm}`;
+}
+function outputReqStatusText(req){
+  const st=req.followup_status;
+  if(st==="claimed"||st==="running")return "요청 확인됨 · 작업 중";
+  if(st==="done")return "요청 처리 완료";
+  if(st==="failed")return "요청 처리 실패 · 응답 없음";
+  if(st==="cancelled")return "요청 취소됨";
+  // pending (or no follow-up job because the requester is the assignee): delivered, waiting
+  return "요청 완료 · 응답 대기";
+}
+function canRerequestOutput(req){
+  if(!req)return false;
+  if(["failed","cancelled","done"].includes(req.followup_status))return true;
+  const t=Date.parse(req.requested_at||"");
+  return !isNaN(t)&&Date.now()-t>=OUTPUT_REREQUEST_AFTER_MS;
+}
+function outputRequestHtml(j){
+  if(demoMode)return "";
+  const req=outputReqStatus(j);
+  if(!req)
+    return `<div class="actions"><button class="btn ghost small" onclick="requestOutput(${j.id},this,false)">📦 결과물 올려달라고 요청</button></div>`;
+  const when=fmtReqAt(req.requested_at);
+  const fup=req.followup_job_id?` · 후속 일감 <a href="#" onclick="event.preventDefault();openJob(${req.followup_job_id})">#${req.followup_job_id}</a>`:"";
+  const rereq=canRerequestOutput(req)
+    ? `<div class="actions"><button class="btn ghost small" onclick="requestOutput(${j.id},this,true)">🔁 결과물 다시 요청</button><span class="sub">${req.request_count>1?`재요청 ${req.request_count-1}회 · `:""}응답이 없어 다시 요청할 수 있어요</span></div>`
+    : "";
+  return `<div class="sub output-req-status" style="margin-top:6px">📨 ${outputReqStatusText(req)}${when?` (요청 시각 ${when})`: ""}${fup}</div>${rereq}`;
+}
+async function requestOutput(jobId,btn,isRerequest){
+  if(outputReqSet.has(jobId))return; // in-flight guard only; never a silent permanent block
   outputReqSet.add(jobId);
+  const orig=btn?btn.textContent:"";
   if(btn){btn.disabled=true;btn.textContent="요청 중…";}
   try{
     await api(`/jobs/${jobId}/feedback`,"POST",
-      {message:"[결과물 요청] 결정 전에 확인할 결과물(파일·링크·영상·문서)을 아웃풋 블록으로 올려줘. 결과물이 없으면 현재 상태와 남은 작업을 진행 블록으로 알려줘.",
-       kind:"decompose"});
-    if(btn)btn.textContent="✅ 담당에게 요청했어요";
-    setTimeout(refresh,800);
+      {message:isRerequest?OUTPUT_REREQ_MSG:OUTPUT_REQ_MSG,kind:"output_request"});
+    toast(isRerequest?"🔁 결과물을 다시 요청했어요":"✅ 결과물 요청을 보냈어요");
+    await refresh(); // re-render from server-derived output_request state
   }catch(e){
-    outputReqSet.delete(jobId);
-    if(btn){btn.disabled=false;btn.textContent="📦 결과물 올려달라고 요청";}
+    if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=orig;}
     notifyError("요청이 완료되지 않았어요",e);
+  }finally{
+    outputReqSet.delete(jobId);
   }
 }
 function attachmentsHtml(u,j,ctx){
@@ -2713,8 +2818,7 @@ function attachmentsHtml(u,j,ctx){
         outputs.push({...x,_job:job});
     }}
   if(!files.length&&!links.length&&!outputs.length){
-    return `<div class="sub" style="margin-top:10px">📦 결과물 없음 — 아직 아웃풋이 올라오지 않았어요</div>
-      ${demoMode?"":`<div class="actions"><button class="btn ghost small" onclick="requestOutput(${j.id},this)">📦 결과물 올려달라고 요청</button></div>`}`;
+    return `<div class="sub" style="margin-top:10px">📦 결과물 없음 — 아직 아웃풋이 올라오지 않았어요</div>${outputRequestHtml(j)}`;
   }
   const src=x=>x._job.id!==j.id?` <span class="sub">(#${x._job.id} ${esc(x._job.title)})</span>`:"";
   const rows=files.map(x=>{const k=fileKindOf(x.file_name);
@@ -2733,10 +2837,17 @@ function attachmentsHtml(u,j,ctx){
   const linkRows=links.map(x=>`<div class="actions file-row">
     <a class="btn ghost small" href="${esc(x.url)}" target="_blank" rel="noopener">🔗 링크 열기</a>
     <span class="sub fname">${esc(x.url)}${src(x)}</span></div>`).join("");
-  const outRows=outputs.slice(0,5).map(x=>`<div class="body" style="border-left:3px solid var(--line);padding-left:8px">
+  const OUTPUTS_SHOWN=5;
+  const showAll=outputsExpanded.has(slotId);
+  const shown=showAll?outputs:outputs.slice(0,OUTPUTS_SHOWN);
+  const outRows=shown.map(x=>`<div class="body output-row" style="border-left:3px solid var(--line);padding-left:8px">
     <b>📦 ${esc(x.title||"아웃풋")}</b>${src(x)}${x.body?md(x.body):""}</div>`).join("");
+  const outMore=outputs.length>OUTPUTS_SHOWN
+    ?`<div class="actions output-more" id="out-more-${slotId}"><span class="sub">📦 아웃풋 전체 ${outputs.length}개 중 ${shown.length}개 표시</span>
+      <button class="btn ghost small" onclick="toggleOutputs('${slotId}')">${showAll?"접기":`모두 보기 (${outputs.length-OUTPUTS_SHOWN}개 더)`}</button></div>`
+    :"";
   return `<div class="sub" style="margin-top:10px">📎 결과물·근거 파일 — 결정 전에 바로 확인하세요</div>
-    ${rows}${linkRows}${outRows}`;
+    ${rows}${linkRows}${outRows}${outMore}`;
 }
 
 
