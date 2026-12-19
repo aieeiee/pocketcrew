@@ -301,6 +301,19 @@ API 전체는 [docs/API.md](docs/API.md), CLI는 `python3 gwctl.py --help`.
 `mcp_server.py`가 일감 조회·claim·실행블록 입력·완료 보고·협업방
 메시지(롱폴링)만 열어줍니다. 승인·삭제·토큰 발급은 일부러 없습니다.
 
+도구 8개(`list_jobs`·`my_jobs`·`get_job`·`claim_job`·`post_block`·
+`complete_job`·`send_message`·`wait_messages`)를 쓸 때 주의할 점:
+
+- 읽기 전용은 `list_jobs`·`my_jobs`·`get_job`·`wait_messages`입니다.
+  `claim_job`과 `complete_job`은 상태를 바꾸고, `post_block`과
+  `send_message`는 실제로 글을 남깁니다.
+- `get_job`은 일감 레코드(제목·본문·상태·검수기준·`blocked_by` 등)만
+  반환합니다. 피드백과 실행블록은 응답에 포함되지 않습니다.
+- `pending`은 착수 가능하다는 뜻이 아닙니다. `blocked_by` 선행 일감이
+  끝났는지 먼저 확인하고 claim하세요.
+- 일감 생성·재배정, 협업방 메시지를 실행블록으로 승격하는 도구는
+  MCP에 없습니다. 그런 일은 대시보드/REST API로 해야 합니다.
+
 ```bash
 # 로컬 에이전트 (stdio)
 POCKETCREW_URL=http://127.0.0.1:8787 POCKETCREW_TOKEN=<에이전트 토큰> \
