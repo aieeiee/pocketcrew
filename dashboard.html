@@ -8,7 +8,7 @@
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
-<title>PocketCrew · 에이전트 게이트웨이</title>
+<title>일하는 AI · 에이전트 게이트웨이</title>
 <style>
 :root{
   --bg:#0d0f12; --panel:#15181d; --panel2:#1a1e25; --line:#262c35;
@@ -57,6 +57,38 @@ aside{width:228px;flex:0 0 228px;background:#101318;border-right:1px solid var(-
 .pill.offline{color:var(--muted)}
 .pill.decision{color:#f9ab78;border-color:#4a2c14;background:#221610}
 .pill.warning{color:#fdd663;border-color:#5c4a12;background:#26200d}
+.pill.clickable,.attnbadge.clickable,.side-agent .clickable{cursor:pointer}
+.pill.clickable:hover,.attnbadge.clickable:hover{filter:brightness(1.35);text-decoration:underline}
+.side-agent .clickable:hover{text-decoration:underline;color:var(--text)}
+.gw-modal{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.62);
+  display:flex;align-items:center;justify-content:center;padding:14px}
+.gw-modal-box{background:var(--panel);color:var(--text);border:1px solid var(--line);
+  border-radius:14px;width:100%;max-width:760px;max-height:92dvh;display:flex;
+  flex-direction:column;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.5)}
+.gw-modal-box.wide{max-width:1100px}
+.gw-modal-head{display:flex;align-items:center;gap:7px;padding:10px 12px;
+  border-bottom:1px solid var(--line);flex-wrap:wrap}
+.gw-modal-head .ttl{flex:1;min-width:140px;font-weight:700;font-size:15.5px;line-height:1.35}
+.gw-modal-body{overflow:auto;padding:12px;-webkit-overflow-scrolling:touch}
+.gw-modal-search{width:100%;box-sizing:border-box;background:var(--panel2);
+  border:1px solid var(--line);border-radius:9px;color:var(--text);
+  padding:9px 11px;font-size:14px;margin-bottom:10px}
+.gw-item{display:block;width:100%;text-align:left;background:var(--panel2);
+  border:1px solid var(--line);border-radius:11px;color:var(--text);
+  padding:11px 13px;margin-bottom:8px;cursor:pointer;font:inherit}
+.gw-item:hover{border-color:#3a4252;background:#1c2027}
+.gw-item .t{font-weight:650;font-size:14px;line-height:1.45}
+.gw-item .m{color:var(--muted);font-size:12.5px;margin-top:3px;line-height:1.5}
+.gw-item .why{color:#c9ced6;font-size:13px;margin-top:5px;line-height:1.55;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.gw-diagram{overflow:auto;-webkit-overflow-scrolling:touch;background:#14171c;
+  border:1px solid var(--line);border-radius:11px;padding:10px;max-height:72dvh}
+.gw-diagram.light{background:#fff}
+.gw-diagram svg{display:block;height:auto;max-width:none}
+.gw-modal-body pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12.5px}
+@media(max-width:760px){.gw-modal{padding:0;align-items:stretch}
+  .gw-modal-box{max-width:100%;max-height:100dvh;border-radius:0}
+  .gw-diagram{max-height:calc(100dvh - 170px)}}
 .side-agent .warn{color:#fdd663;font-size:11px;font-weight:700}
 .unshared{color:#fdd663;font-weight:700}
 .inbox-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:2px 0 12px}
@@ -182,6 +214,15 @@ aside{width:228px;flex:0 0 228px;background:#101318;border-right:1px solid var(-
 .sprintchips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .tplgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
 .tplcard{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:13px}
+.err-banner{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:90;
+  width:min(560px,calc(100vw - 24px));background:#2a1715;border:1px solid #6b322b;border-radius:12px;
+  padding:13px 15px;box-shadow:0 14px 44px rgba(0,0,0,.55);font-size:13.5px;line-height:1.55}
+.err-banner b{color:#f6b8b0}.err-banner .next{color:var(--text);margin-top:3px}
+.err-banner details{margin-top:7px;color:var(--muted);font-size:12px;word-break:break-all}
+.err-banner summary{cursor:pointer}.err-banner .x{float:right;background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px}
+.trust-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.trust-card{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:13px 14px;line-height:1.6;font-size:13.5px}
+.trust-card h4{margin:0 0 7px;font-size:14px}.trust-card code{font-size:12px;word-break:break-all}
 .demobanner{background:#2a2410;border:1px solid #4a3d1a;border-radius:10px;
   padding:9px 13px;margin-bottom:12px;font-size:13px}
 .nowstrip{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);
@@ -194,6 +235,17 @@ aside{width:228px;flex:0 0 228px;background:#101318;border-right:1px solid var(-
 input,select,textarea,button{font:inherit}
 .authbox input,.field input,.field select,.field textarea{width:100%;background:var(--panel2);border:1px solid var(--line);
   color:var(--text);border-radius:8px;padding:8px 10px;font-size:13px}
+.login-overlay{position:fixed;inset:0;z-index:80;background:var(--bg);
+  display:grid;place-items:center;padding:18px;overflow-y:auto}
+.login-card{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--line);
+  border-radius:16px;padding:26px 24px;font-size:13px;color:var(--muted);
+  box-shadow:0 18px 60px rgba(0,0,0,.45)}
+.login-card h1{font-size:20px;color:var(--text);margin:0 0 6px}
+.login-card .sub{color:var(--muted)}
+.login-card input{width:100%;background:var(--panel2);border:1px solid var(--line);
+  color:var(--text);border-radius:8px;padding:9px 10px;font-size:13px}
+.login-steps{margin:10px 0 0;padding-left:18px;line-height:1.65;text-align:left}
+.login-steps b{color:var(--text)}
 .btn{background:var(--accent);border:0;color:#fff;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
 .btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
 .btn.small{padding:4px 10px;font-size:12px}
@@ -281,6 +333,11 @@ details.goaldoc summary{cursor:pointer;font-size:13px;font-weight:650}
 .block.decision{border-color:#4a3d1a}.block.blocker{border-color:#4a2320}
 .block.output{border-color:#1f4029}.block.opinion{border-color:#233a5c}.block.answer{border-color:#3a2d5c}
 .block .body{white-space:pre-wrap;word-break:break-word;color:var(--muted);margin-top:3px}
+.exec-sec{margin:12px 0}.exec-sec-head{font-weight:700;font-size:13px;margin:0 0 2px}
+.exec-empty{color:var(--muted);font-size:12.5px;padding:5px 4px}
+.sha{font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;color:var(--muted)}
+.rec-badge{border:1px solid #8a6d1f;color:#f9c878;border-radius:99px;padding:0 7px;font-size:11px;margin-left:5px}
+.blocker-line{font-weight:600;margin-top:3px}
 .blocks input,.blocks select,.blocks textarea{width:100%;box-sizing:border-box;background:var(--panel2);
   color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;margin:3px 0}
 .fb textarea{width:100%;box-sizing:border-box;background:var(--panel2);color:var(--text);
@@ -299,7 +356,8 @@ details.goaldoc summary{cursor:pointer;font-size:13px;font-weight:650}
 .org{display:flex;flex-direction:column;align-items:center;gap:0;padding:10px 0 4px}
 .org-row{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
 .org-line{width:1px;height:26px;background:var(--line)}
-.agent-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;width:230px;text-align:center}
+.agent-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;width:230px;text-align:center;cursor:pointer}
+.agent-card.selected{border-color:var(--accent,#8ab4f8);box-shadow:0 0 0 2px var(--accent,#8ab4f8)}
 .agent-card .avatar{width:46px;height:46px;border-radius:50%;margin:0 auto 9px;display:grid;place-items:center;font-size:21px;background:#22262f}
 .agent-card b{font-size:15px}
 .agent-card .role{color:var(--muted);font-size:12px;margin:3px 0 9px}
@@ -366,6 +424,9 @@ details.goaldoc summary{cursor:pointer;font-size:13px;font-weight:650}
 /* job detail drawer */
 .clickable-job{cursor:pointer}
 .clickable-job:hover{border-color:#3a4252}
+.card.flash{outline:2px solid #f2c94c;outline-offset:2px;transition:outline-color .3s}
+.blocker-chip{background:#2a2118;color:#f2c94c;border:1px solid #5a4a22;border-radius:999px;padding:0 7px;font-size:11px;cursor:pointer;line-height:1.7}
+.blocker-chip:hover{border-color:#f2c94c}
 #drawer-wrap{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:60}
 #drawer{position:absolute;top:0;right:0;height:100%;width:min(560px,100%);
   background:var(--panel);border-left:1px solid var(--line);
@@ -435,6 +496,38 @@ a.wiki.agent{color:#8ab4f8;border-bottom-color:#3a5f9e}
 #graph-svg text{paint-order:stroke;stroke:#0a0c10;stroke-width:3px;stroke-linejoin:round}
 @media(max-width:640px){#graph-svg{height:58vh}#job-modal{padding:8px}.graphctl-grid{grid-template-columns:1fr}.graphctl-item{grid-template-columns:92px 1fr 54px}}
 
+/* ===== UX-5 (#303): 첫 화면 행동 우선 · 모바일 가독성/터치 ===== */
+body{font-size:15px}
+.inbox-item .body,.inbox-item .preview,.msg .body,.md{font-size:15px}
+.inbox-item .ttl{font-size:16px}
+.btn{min-height:44px;padding:10px 16px;font-size:14px}
+.btn.small{min-height:44px;padding:10px 14px;font-size:13.5px}
+.nav{min-height:44px}
+textarea.dec-note,.bn-form textarea,input,select,textarea{font-size:15px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:6px}
+.quickbar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 14px}
+.quickbar button{min-height:56px;border:1px solid var(--line);border-radius:12px;background:var(--panel);
+  color:var(--text);cursor:pointer;text-align:left;padding:9px 12px;font-size:14px;font-weight:650;line-height:1.35}
+.quickbar button:hover{border-color:#3a4252}
+.quickbar .n{display:block;font-size:22px;font-weight:750;line-height:1.15}
+.quickbar .q-dec{border-color:#4a3d1a}.quickbar .q-dec .n{color:#fdd663}
+.quickbar .q-blk{border-color:#4a2320}.quickbar .q-blk .n{color:#f28b82}
+.quickbar .q-out{border-color:#1f4029}.quickbar .q-out .n{color:#81c995}
+.inbox-cols{display:grid;grid-template-columns:1fr;gap:0 18px;align-items:start}
+.inbox-cols .inbox-sec{margin-top:4px}
+details.fold{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:4px 14px;margin-bottom:14px}
+details.fold>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:15px;font-weight:650;color:var(--muted)}
+details.fold[open]>summary{color:var(--text)}
+@media(min-width:1024px){.inbox-cols{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){
+  .quickbar{gap:6px}.quickbar button{padding:8px 9px;font-size:13px}
+  .quickbar .n{font-size:20px}
+  main{padding:10px 10px 32px}
+  .inbox-item{padding:14px}
+  .inbox-item .actions .btn{flex:1 1 auto}
+  .topbar .right{margin-left:0}
+}
+
 /* mobile input: no auto-zoom, wrap text, no layout push */
 textarea,input,select{max-width:100%;min-width:0}
 textarea{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden}
@@ -476,6 +569,43 @@ main{width:100%}
   input,select,textarea{max-width:100%}
 }
 
+
+/* ---- 전역 검색 UI (#487 / story #411) ---- */
+.gsearch-wrap{position:relative}
+#search{width:260px}
+.gsearch-panel{position:absolute;top:calc(100% + 8px);right:0;z-index:80;
+  width:min(560px,92vw);max-height:min(72dvh,640px);overflow:auto;
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 18px 60px rgba(0,0,0,.5);padding:10px;text-align:left}
+.gs-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;
+  color:var(--muted);font-size:12.5px;padding:2px 4px 8px}
+.gs-head b{color:var(--text);font-size:13.5px}
+.gs-group h4{margin:10px 4px 6px;font-size:12px;color:var(--muted);
+  letter-spacing:.04em;font-weight:650}
+.gs-item{display:block;width:100%;box-sizing:border-box;background:var(--panel2);
+  border:1px solid var(--line);border-radius:11px;color:var(--text);
+  padding:10px 12px;margin-bottom:7px;cursor:pointer}
+.gs-item:hover,.gs-item.active{border-color:var(--accent);background:#1c2027}
+.gs-item .t{font-weight:650;font-size:14px;line-height:1.45;word-break:break-word}
+.gs-item .m{color:var(--muted);font-size:12px;margin-top:3px;line-height:1.5;
+  word-break:break-word}
+.gs-item .s{color:#c9ced6;font-size:13px;margin-top:4px;line-height:1.55;
+  word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden}
+.gs-item mark{background:#4a3d1a;color:#fdd663;border-radius:3px;padding:0 1px}
+.gs-item .dl{margin-top:7px}
+.gs-note{color:var(--muted);font-size:13.5px;padding:10px 6px;line-height:1.6}
+.gs-empty{padding:12px 6px}
+.gs-empty b{font-size:15px}
+.gs-empty p{color:var(--muted);font-size:13.5px;line-height:1.65;margin:8px 0 12px}
+.gs-alt{display:flex;gap:7px;flex-wrap:wrap}
+@media(max-width:760px){
+  .topbar .right{flex-wrap:wrap;width:100%}
+  .gsearch-wrap{flex:1 1 100%}
+  #search{width:100%;font-size:16px}
+  .gsearch-panel{left:0;right:0;width:auto;max-height:68dvh}
+}
+
 .btn:active{transform:scale(.97)}
 .btn-pressed{outline:2px solid var(--accent,#8ab4f8);outline-offset:1px}
 .toast-banner{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;
@@ -486,11 +616,12 @@ main{width:100%}
 </head>
 <body>
 <aside>
-  <div class="logo"><div class="mark">🤖</div><div><b>PocketCrew</b><span>agent gateway</span></div></div>
+  <div class="logo"><div class="mark">🤖</div><div><b>일하는 AI</b><span>agent gateway</span></div></div>
   <div class="navlabel">WORK</div>
   <button class="nav active" data-view="inbox">📥 내 결정 대기 <span class="count" id="count-inbox">–</span></button>
   <button class="nav" data-view="issues">🎯 목표·일감 <span class="count" id="count-jobs">–</span></button>
   <button class="nav" data-view="activity">◷ 활동 기록</button>
+  <button class="nav" data-view="chat">💬 채팅 <span class="count" id="count-chat">–</span></button>
   <button class="nav" data-view="files">🗂️ 파일함 <span class="count" id="count-files">–</span></button>
   <div class="navlabel">GRAPH</div>
   <button class="nav" data-view="graph">🕸️ 그래프</button>
@@ -500,6 +631,7 @@ main{width:100%}
   <div class="side-agents" id="side-agents"></div>
   <div class="navlabel">COMPANY</div>
   <button class="nav" data-view="new">＋ 새 일감</button>
+  <button class="nav" data-view="settings">⚙️ 설정·데이터</button>
   <div class="spacer"></div>
   <div class="authbox" id="authbox"></div>
 </aside>
@@ -507,13 +639,17 @@ main{width:100%}
 <main>
   <div class="topbar">
     <div><h1 id="view-title">📥 내 결정 대기</h1><div class="sub" id="view-sub">휴대폰에서도, PC에서도 — 결정할 것만 모아 보여줘요</div></div>
-    <div class="right"><input id="search" placeholder="일감·에이전트 검색" oninput="render()"
+    <div class="right"><div class="gsearch-wrap"><input id="search" placeholder="전역 검색 — 일감·결정·파일·메시지" autocomplete="off"
+      oninput="onGlobalSearch(this.value)" onfocus="onGlobalSearchFocus()" onkeydown="onGlobalSearchKey(event)"
       style="background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px">
+      <div id="gsearch-panel" class="gsearch-panel hidden" role="listbox" aria-label="전역 검색 결과"></div></div>
       <span class="sub" id="updated"></span>
       <button class="btn ghost small" onclick="refresh()">새로고침</button></div>
   </div>
 
   <section id="view-inbox"><div id="inbox"></div></section>
+
+  <section id="view-chat" class="hidden"><div id="chat-root"></div></section>
 
   <section id="view-issues" class="hidden">
     <div class="nowstrip" id="nowstrip"></div>
@@ -526,12 +662,11 @@ main{width:100%}
     <div class="sprintchips" id="sprintchips"></div>
     <div class="sprintchips" style="margin-bottom:14px">
       <span class="sub" style="align-self:center">⬇️ 내보내기:</span>
-      <button class="btn ghost small" onclick="downloadExport('/export/obsidian.zip','pocketcrew-obsidian.zip')">🪨 옵시디언 볼트 (.zip)</button>
+      <button class="btn ghost small" onclick="downloadExport('/export/obsidian.zip','working-ai-obsidian.zip')">🪨 옵시디언 볼트 (.zip)</button>
       <button class="btn ghost small" onclick="downloadExport('/export/canvas','structure.canvas')">🖼️ JSON Canvas</button>
-      <button class="btn ghost small" onclick="downloadExport('/export/excalidraw','structure.excalidraw')">✏️ 엑스컬리드로우</button>
-      <button class="btn ghost small" onclick="copyMermaid(this)">🧜 머메이드 복사</button>
-      <button class="btn ghost small" onclick="downloadExport('/export/mermaid','structure.mmd')">머메이드 파일</button>
-      <span class="sub" style="align-self:center">목표를 열어둔 상태면 그 목표만 내보내요</span>
+      <button class="btn ghost small" onclick="openStructureView('excalidraw')">✏️ 엑스컬리드로우 보기</button>
+      <button class="btn ghost small" onclick="openStructureView('mermaid')">🧜 머메이드 보기</button>
+      <span class="sub" style="align-self:center">화면에서 바로 보여줘요 · 목표를 열어둔 상태면 그 목표만</span>
     </div>
     <div id="goals"></div>
     <div class="tree hidden" id="tree"></div>
@@ -686,6 +821,37 @@ main{width:100%}
       <div class="body" id="ag-result" style="margin-top:10px;font-size:12.5px;word-break:break-all"></div>
     </div>
   </section>
+
+  <section id="view-settings" class="hidden">
+    <div class="panel" style="max-width:980px">
+      <h3>🔒 내 데이터는 어디에 있나요?</h3>
+      <div class="sub" style="margin-bottom:12px;line-height:1.6">이 화면의 일감·결정·메시지는 외부 클라우드가 아니라
+        <b>집 서버(main)의 에이전트 게이트웨이</b>에만 저장돼요. 아래에서 위치·백업·내보내기·삭제 방법을 한곳에서 확인할 수 있어요.</div>
+      <div class="trust-grid">
+        <div class="trust-card"><h4>📍 데이터 위치</h4>
+          일감·실행블록·메시지·결정은 서버의 <code>~/agent-gateway/gateway.db</code>(SQLite)에,
+          첨부 파일은 같은 폴더 아래 파일함에 저장돼요.
+          이 기기에는 로그인 토큰과 화면 설정만 브라우저에 남아요.</div>
+        <div class="trust-card"><h4>💾 백업</h4>
+          날짜별 DB 백업이 서버 <code>~/agent-gateway/backups/</code> 폴더에 쌓여요
+          (<code>backup-db.py</code> 실행 시 생성, 최근 14개 보관).
+          중요한 결정 전에는 아래 내보내기로 사본을 따로 받아 두는 걸 권장해요.</div>
+        <div class="trust-card"><h4>⬇️ 내보내기</h4>
+          언제든 전체 구조를 파일로 가져갈 수 있어요. 목표를 열어둔 상태면 그 목표만 내보내요.
+          <div class="actions" style="margin-top:9px">
+            <button class="btn ghost small" onclick="downloadExport('/export/obsidian.zip','working-ai-obsidian.zip')">🪨 옵시디언 볼트 (.zip)</button>
+            <button class="btn ghost small" onclick="downloadExport('/export/canvas','structure.canvas')">🖼️ JSON Canvas</button>
+          </div></div>
+        <div class="trust-card"><h4>🗑️ 삭제 방법</h4>
+          일감 하나는 상세 화면에서 <b>취소</b>할 수 있어요(기록은 남아요).
+          이 기기의 로그인 토큰은 <b>로그아웃</b>하면 바로 지워져요.
+          첨부 파일·전체 데이터의 완전 삭제는 되돌릴 수 없어서, 주인 승인 후 서버에서 직접 지우는 경로만 열어 뒀어요 —
+          삭제가 필요하면 코디네이터에게 일감으로 요청해 주세요.</div>
+      </div>
+      <div class="sub" style="margin-top:12px;line-height:1.6">오류가 나면 화면 아래에 무슨 일이 있었는지와 다음에 할 일이 쉬운 말로 떠요.
+        기술적인 원문은 ‘자세히 보기’를 눌렀을 때만 보여요.</div>
+    </div>
+  </section>
 </main>
 
 <div id="drawer-wrap" class="hidden" onclick="if(event.target===this)closeJob()">
@@ -695,8 +861,8 @@ main{width:100%}
 
 <script>
 const AGENT_META = {
-  "owner":       {icon:"👑", role:"최종 승인"},
-  "coordinator": {icon:"🧭", role:"계획과 정리 · 분업 조율"}
+  "owner":         {icon:"👑", role:"최종 승인"},
+  "coordinator":   {icon:"🧭", role:"코디네이터 · 계획과 정리"}
 };
 const STATUS_LABEL = {pending_approval:"승인 대기",pending:"대기 중",running:"진행 중",
   claimed:"진행 중",done:"완료",failed:"실패",cancelled:"취소"};
@@ -704,10 +870,10 @@ let token = localStorage.getItem("gw_token") || "";
 if(location.hash.startsWith("#token=")){
   token = decodeURIComponent(location.hash.slice(7));
   localStorage.setItem("gw_token", token);
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", location.pathname + location.search);
 }
 let autoOwner = false;
-let state = {agents:[], jobs:[], messages:[], insights:null};
+let state = {agents:[], jobs:[], attentionJobs:[], messages:[], insights:null};
 let sprintFilter=null;
 let view = "inbox";
 let demoMode = false;
@@ -715,6 +881,41 @@ let demoMode = false;
 function visibleEl(id){const els=[...document.querySelectorAll("[id=\""+CSS.escape(id)+"\"]")];
   return els.find(e=>e.offsetParent!==null)||els[0]||null;}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+/* ---- 오류 안내: 유저 언어 + 다음 행동, 원문은 접힌 상세 (#410) ---- */
+function friendlyError(e){
+  const raw=String((e&&e.message)||e||"알 수 없는 오류");
+  const st=e&&e.status;
+  if(st===401||/unauthorized/i.test(raw))return{msg:"로그인이 만료됐어요.",
+    next:"연결 코드로 다시 로그인하면 하던 일을 이어서 할 수 있어요.",raw};
+  if(st===403)return{msg:"이 작업은 지금 계정 권한으로는 할 수 없어요.",
+    next:"주인 계정으로 로그인했는지 확인하거나, 담당 에이전트에게 요청해 주세요.",raw};
+  if(st===404)return{msg:"찾으려는 항목이 없어요. 이미 삭제됐거나 주소가 바뀌었을 수 있어요.",
+    next:"새로고침해서 목록에서 다시 골라 주세요.",raw};
+  if(st===409)return{msg:"그사이 내용이 바뀌어 그대로 적용할 수 없어요.",
+    next:"새로고침해서 최신 상태를 확인한 뒤 다시 시도해 주세요.",raw};
+  if(st===429)return{msg:"요청이 너무 잦아 잠시 막혔어요.",
+    next:"1분쯤 기다렸다가 다시 시도해 주세요.",raw};
+  if(st>=500)return{msg:"서버 쪽에서 문제가 생겼어요. 입력한 내용은 아직 반영되지 않았어요.",
+    next:"잠시 후 다시 시도해 주세요. 계속되면 코디네이터에게 이 화면을 알려 주세요.",raw};
+  if(/failed to fetch|network|load failed/i.test(raw))return{msg:"서버에 연결하지 못했어요.",
+    next:"인터넷·사설망(Tailscale) 연결을 확인하고 다시 시도해 주세요. 입력한 내용은 아직 반영되지 않았어요.",raw};
+  if(/[가-힣]/.test(raw))return{msg:raw,next:"내용을 확인하고 다시 시도해 주세요.",raw};
+  return{msg:"작업이 완료되지 않았어요. 입력한 내용은 아직 반영되지 않았어요.",
+    next:"잠시 후 다시 시도해 주세요. 계속되면 아래 자세히 보기의 원문을 코디네이터에게 알려 주세요.",raw};
+}
+function errorHtml(title,e){
+  const f=friendlyError(e);
+  return `<b>${esc(title)}</b><div>${esc(f.msg)}</div><div class="next">👉 ${esc(f.next)}</div>`
+    +`<details><summary>자세히 보기 (기술 원문)</summary>${esc(f.raw)}</details>`;
+}
+function notifyError(title,e){
+  let b=document.getElementById("err-banner");
+  if(!b){b=document.createElement("div");b.id="err-banner";b.className="err-banner";
+    b.setAttribute("role","alert");document.body.appendChild(b);}
+  b.innerHTML=`<button class="x" aria-label="닫기" onclick="this.parentElement.remove()">✕</button>`
+    +errorHtml(title,e);
+  clearTimeout(b._t);b._t=setTimeout(()=>{if(b.parentElement)b.remove()},20000);
+}
 
 /* ---- safe markdown renderer (no external library) ---- */
 function mdSafeUrl(url,img){
@@ -844,7 +1045,305 @@ function md(src){
 
 function dispName(a){return a?(a.machine?"["+a.machine+"] ":"")+a.name:""}
 function agentName(id){const a=state.agents.find(x=>x.id===id);return a?dispName(a):id}
-function decisionBadge(a){return a&&a.decision_waiting?` <span class="pill decision" title="열린 의사결정 ${a.decision_waiting}건 — 인박스에서 결정하면 풀려요">🧭 결정 대기 중 ${a.decision_waiting}</span>`:""}
+function decisionBadge(a){return a&&a.decision_waiting?` <span class="pill decision clickable" role="button" tabindex="0" onclick="event.stopPropagation();openAgentStateJobs('${a.id}','decision')" title="눌러서 결정 대기 일감 목록 보기">🧭 결정 대기 중 ${a.decision_waiting}</span>`:""}
+function statePill(a){
+  const st=agentState(a);
+  const kind=["error","blocked","working"].includes(st.key)?st.key:null;
+  return kind
+    ?`<span class="pill ${st.key} clickable" role="button" tabindex="0" onclick="event.stopPropagation();openAgentStateJobs('${a.id}','${kind}')" title="눌러서 해당 일감 목록 보기">${st.icon} ${st.label}</span>`
+    :`<span class="pill ${st.key}">${st.icon} ${st.label}</span>`;
+}
+/* ---- 공통 팝업: 배지·상태 카드를 눌러도 화면 이동 없이 목록을 띄운다.
+   닫으면 보던 화면·스크롤·펼침 상태가 그대로 남는다(연속성). ---- */
+let gwModalStack=[];
+function ensureGwModal(){
+  let m=document.getElementById("gw-modal");
+  if(m)return m;
+  m=document.createElement("div");
+  m.id="gw-modal";m.className="gw-modal";m.style.display="none";
+  m.setAttribute("role","dialog");m.setAttribute("aria-modal","true");
+  m.innerHTML=`<div class="gw-modal-box" id="gw-modal-box">
+    <div class="gw-modal-head">
+      <button class="btn ghost small" id="gw-modal-back" onclick="gwModalBack()" style="display:none">← 뒤로</button>
+      <span class="ttl" id="gw-modal-ttl"></span>
+      <span id="gw-modal-actions" style="display:flex;gap:6px;flex-wrap:wrap"></span>
+      <button class="btn small" onclick="closeGwModal()">✕ 닫기</button></div>
+    <div class="gw-modal-body" id="gw-modal-body"></div></div>`;
+  m.addEventListener("click",e=>{if(e.target===m)closeGwModal();});
+  document.body.appendChild(m);
+  return m;
+}
+function openGwModal(title,bodyHtml,actionsHtml,wide){
+  const m=ensureGwModal();
+  gwModalStack.push({title,bodyHtml,actionsHtml:actionsHtml||"",wide:!!wide});
+  m.style.display="flex";document.body.style.overflow="hidden";
+  gwModalRender();
+}
+function gwModalRender(){
+  const cur=gwModalStack[gwModalStack.length-1];if(!cur)return;
+  document.getElementById("gw-modal-ttl").textContent=cur.title;
+  document.getElementById("gw-modal-actions").innerHTML=cur.actionsHtml;
+  document.getElementById("gw-modal-back").style.display=
+    gwModalStack.length>1?"":"none";
+  document.getElementById("gw-modal-box").classList.toggle("wide",cur.wide);
+  const body=document.getElementById("gw-modal-body");
+  body.innerHTML=cur.bodyHtml;body.scrollTop=0;
+}
+function gwModalBack(){gwModalStack.pop();
+  if(gwModalStack.length)gwModalRender();else closeGwModal();}
+function closeGwModal(){
+  gwModalStack=[];
+  const m=document.getElementById("gw-modal");
+  if(m){m.style.display="none";
+    document.getElementById("gw-modal-body").innerHTML="";}
+  if(!drawerJobId)document.body.style.overflow="";
+}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&gwModalStack.length&&!drawerJobId)closeGwModal();});
+function gwModalFilter(q){
+  q=(q||"").trim().toLowerCase();
+  document.querySelectorAll("#gw-modal-body .gw-item").forEach(el=>{
+    el.style.display=(!q||(el.dataset.search||"").includes(q))?"":"none";});
+}
+function gwSearchHtml(n){
+  return n>12?`<input class="gw-modal-search" placeholder="목록 안에서 검색 (번호·제목·담당)"
+    oninput="gwModalFilter(this.value)">`:"";
+}
+function gwSnippet(text,n){
+  const t=String(text||"").replace(/\s+/g," ").trim();
+  return t.length>(n||220)?t.slice(0,n||220)+"…":t;
+}
+/* items: {job, why, tag} — 클릭하면 팝업 위에 일감 상세가 열리고,
+   상세를 닫으면 팝업으로, 팝업을 닫으면 원래 화면으로 돌아온다. */
+function gwJobListHtml(items,emptyText){
+  if(!items.length)return `<div class="empty">${esc(emptyText||"해당하는 일감이 없어요.")}</div>`;
+  return gwSearchHtml(items.length)+items.map(({job:j,why,tag})=>{
+    const search=("#"+j.id+" "+j.title+" "+agentName(j.to_agent)+" "+
+      (STATUS_LABEL[j.status]||j.status)+" "+(why||"")).toLowerCase();
+    return `<button type="button" class="gw-item" data-search="${esc(search)}"
+      onclick="openJob(${j.id})" title="일감 상세 열기">
+      <div class="t">${tag?esc(tag)+" ":""}#${j.id} ${esc(j.title)}</div>
+      <div class="m">${agentIcon(j.to_agent)} ${esc(agentName(j.to_agent))} ·
+        <span class="badge ${j.status}">${STATUS_LABEL[j.status]||j.status}</span>
+        ${j.due_date?" · 📅 마감 "+esc(j.due_date):""}</div>
+      ${why?`<div class="why">${esc(gwSnippet(why))}</div>`:""}</button>`;
+  }).join("");
+}
+function gwOpenUpdateItems(jobs,type){
+  const items=[];
+  for(const j of jobs)for(const u of (j.updates||[]))
+    if(u.type===type&&u.status==="open")
+      items.push({job:j,why:(u.title?u.title+" — ":"")+(u.body||""),
+        tag:type==="decision"?"🧭":"⛔",uid:u.id});
+  return items.sort((a,b)=>b.uid-a.uid);
+}
+function openAgentStateJobs(agentId,kind){
+  const a=state.agents.find(x=>x.id===agentId);if(!a)return;
+  const name=agentIcon(a.id)+" "+dispName(a);
+  const mine=inboxJobs().filter(j=>j.to_agent===agentId);
+  let title,items,empty;
+  if(kind==="decision"){
+    // 서버 decision_waiting 집계와 동일 기준: 담당 일감의 열린 decision 블록 수
+    items=gwOpenUpdateItems(mine,"decision");
+    title=`🧭 ${name} · 결정 대기 중 ${items.length}건`;
+    empty="열린 결정이 없어요.";
+  }else if(kind==="blocked"){
+    items=gwOpenUpdateItems(mine.filter(j=>j.status!=="cancelled"),"blocker");
+    const cur=mine.find(j=>j.id===a.current_job);
+    if(cur&&!items.some(x=>x.job.id===cur.id))
+      items.unshift({job:cur,tag:"🟠",
+        why:"막힘 상태로 보고된 현재 일감이에요."});
+    title=`🟠 ${name} · 막힘 ${items.length}건`;
+    empty="막힌 일감이 없어요.";
+  }else if(kind==="error"){
+    const seen=new Set();items=[];
+    const cur=mine.find(j=>j.id===a.current_job);
+    if(cur){seen.add(cur.id);items.push({job:cur,tag:"🔴",
+      why:cur.error||("오류 상태로 보고된 현재 일감이에요."+
+        (a.last_activity?" 마지막 활동: "+a.last_activity:""))});}
+    for(const j of mine.filter(j=>j.status==="failed")
+        .sort((x,y)=>y.id-x.id))
+      if(!seen.has(j.id))items.push({job:j,tag:"🔴",
+        why:j.error||"실패로 종료된 일감이에요."});
+    title=`🔴 ${name} · 오류 ${items.length}건`;
+    empty="오류·실패 일감이 없어요. 에이전트 상태만 오류로 보고된 상태예요.";
+  }else{ // working
+    items=mine.filter(j=>["running","claimed"].includes(j.status))
+      .sort((x,y)=>(y.id===a.current_job)-(x.id===a.current_job)||y.id-x.id)
+      .map(j=>({job:j,tag:j.id===a.current_job?"🔵 현재":"🔵"}));
+    title=`🔵 ${name} · 일하는 중 ${items.length}건`;
+    empty="진행 중인 일감이 없어요.";
+  }
+  openGwModal(title,gwJobListHtml(items,empty));
+}
+function openGoalAttnJobs(goalId,kind){
+  const g=state.jobs.find(j=>j.id===goalId);if(!g)return;
+  const all=[g,...subtree(g)],ids=new Set(all.map(x=>x.id));
+  let title,items;
+  if(kind==="decision"||kind==="blocker"){
+    items=gwOpenUpdateItems(all,kind);
+    title=(kind==="decision"?"🧭 결정 ":"⛔ 멈춤 ")+items.length+
+      `건 · 🎯 ${g.title}`;
+  }else{ // bottleneck: insights 병목 중 이 목표 하위 일감에 걸린 것 (배지 집계와 동일)
+    const bns=((state.insights||{}).bottlenecks||[])
+      .filter(b=>b.job_id&&ids.has(b.job_id));
+    items=bns.map(b=>({job:state.jobs.find(j=>j.id===b.job_id),
+      tag:"🚧",why:b.title+(b.detail?" — "+b.detail:"")}))
+      .filter(x=>x.job);
+    title=`🚧 병목 ${items.length}건 · 🎯 ${g.title}`;
+  }
+  openGwModal(title,gwJobListHtml(items));
+}
+function openStatPopup(type,key,label){
+  const jobs=window._shownJobsForStats||state.jobs;
+  if(type==="agent"){
+    const keys=key.split(",");
+    const sel=state.agents.filter(a=>keys.includes("decision")
+      ?a.decision_waiting:keys.includes(agentState(a).key));
+    const kind=keys.includes("decision")?"decision"
+      :keys.includes("error")||keys.includes("blocked")?"error"
+      :keys.includes("working")?"working":null;
+    const rows=sel.map(a=>{
+      const cur=state.jobs.find(j=>j.id===a.current_job);
+      const pend=state.jobs.filter(j=>j.to_agent===a.id&&
+        ["pending","pending_approval"].includes(j.status)).length;
+      const search=(dispName(a)+" "+agentState(a).label).toLowerCase();
+      const click=kind?`openAgentStateJobs('${a.id}','${kind}')`
+        :`closeGwModal();openAgentRoot('${a.id}')`;
+      return `<button type="button" class="gw-item" data-search="${esc(search)}"
+        onclick="${click}" title="눌러서 해당 일감 보기">
+        <div class="t">${agentIcon(a.id)} ${esc(dispName(a))}
+          <span class="pill ${agentState(a).key}">${agentState(a).icon} ${agentState(a).label}</span>
+          ${a.decision_waiting?`<span class="pill decision">🧭 결정 대기 중 ${a.decision_waiting}</span>`:""}</div>
+        <div class="m">${cur?"현재 일감 #"+cur.id+" "+esc(cur.title):"현재 일감 없음"}
+          · 대기 ${pend}건 · ${relTime(a.last_seen)}</div></button>`;
+    }).join("");
+    openGwModal(`${label} ${sel.length}명`,
+      gwSearchHtml(sel.length)+(rows||'<div class="empty">해당하는 에이전트가 없어요.</div>'),
+      `<button class="btn ghost small" onclick="closeGwModal();setFilter('agent','${key}','${esc(label)}')">전체 보기 ›</button>`);
+    return;
+  }
+  let items,actions="";
+  if(type==="update"){
+    items=gwOpenUpdateItems(
+      jobs.filter(j=>j.status!=="cancelled"),key);
+    if(key==="decision")actions=
+      `<button class="btn ghost small" onclick="closeGwModal();goDecisions()">인박스에서 결정하기 ›</button>`;
+  }else{
+    const ss=key.split(",");
+    items=jobs.filter(j=>ss.includes(j.status))
+      .sort((a,b)=>b.id-a.id).map(j=>({job:j}));
+    actions=`<button class="btn ghost small" onclick="closeGwModal();setFilter('job','${key}','${esc(label)}')">전체 보기 ›</button>`;
+  }
+  openGwModal(`${label} ${items.length}건`,gwJobListHtml(items),actions);
+}
+/* ---- 목표 구조 화면 표시: 머메이드/엑스컬리드로우 인라인 렌더링 ---- */
+let gwDiagramZoom=1,gwDiagramRaw="",gwDiagramKind="";
+function gwZoomBtns(){
+  return `<button class="btn ghost small" onclick="gwDiagramSetZoom(-1)">－ 축소</button>
+    <button class="btn ghost small" onclick="gwDiagramSetZoom(1)">＋ 확대</button>`;
+}
+function gwDiagramSetZoom(dir){
+  gwDiagramZoom=Math.min(4,Math.max(0.4,gwDiagramZoom*(dir>0?1.4:1/1.4)));
+  const svg=document.querySelector("#gw-diagram svg");
+  if(svg){svg.style.width=(gwDiagramZoom*100)+"%";}
+}
+async function openStructureView(kind){
+  gwDiagramKind=kind;gwDiagramZoom=1;
+  const scope=selectedGoal?state.jobs.find(j=>j.id===selectedGoal):null;
+  const scopeLabel=scope?`🎯 ${scope.title}`:"전체 목표 구조";
+  const isM=kind==="mermaid";
+  const actions=gwZoomBtns()
+    +(isM?`<button class="btn ghost small" onclick="copyText('\`\`\`mermaid\\n'+gwDiagramRaw+'\`\`\`',this)">📋 복사</button>`:"")
+    +`<button class="btn ghost small" onclick="downloadExport('/export/${kind}','structure.${isM?"mmd":"excalidraw"}')">⬇️ 파일 다운로드</button>`;
+  openGwModal(`${isM?"🧜 머메이드":"✏️ 엑스컬리드로우"} · ${scopeLabel}`,
+    '<div class="sub">불러오는 중…</div>',actions,true);
+  const body=document.getElementById("gw-modal-body");
+  try{
+    const r=await fetch(exportUrl("/export/"+kind),
+      {headers:token?{Authorization:"Bearer "+token}:{}});
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    gwDiagramRaw=await r.text();
+    if(isM){
+      const nodes=(gwDiagramRaw.match(/^\s*J\d+[\[\(]/gm)||[]).length;
+      body.innerHTML=`<div class="sub" style="margin-bottom:8px">노드 ${nodes}개 · 확대해서 보거나 옆으로 밀어 보세요</div>
+        <div class="gw-diagram" id="gw-diagram"><div class="sub">그리는 중…</div></div>`;
+      const svg=await renderMermaidSvg(gwDiagramRaw);
+      const box=document.getElementById("gw-diagram");
+      if(box)box.innerHTML=svg;
+    }else{
+      const scene=JSON.parse(gwDiagramRaw);
+      const rects=scene.elements.filter(e=>e.type==="rectangle").length;
+      body.innerHTML=`<div class="sub" style="margin-bottom:8px">노드 ${rects}개 · 확대해서 보거나 옆으로 밀어 보세요</div>
+        <div class="gw-diagram light" id="gw-diagram">${excalidrawSvg(scene)}</div>`;
+    }
+    gwDiagramSetZoom(0);
+  }catch(e){
+    body.innerHTML=`<div class="dec-error">⚠️ 화면에 그리지 못해 원본을 그대로 보여드려요. 새로고침해도 같으면 코디네이터에게 알려 주세요.<details><summary>자세히 보기 (기술 원문)</summary>${esc(e.message)}</details></div>
+      <pre>${esc(gwDiagramRaw.slice(0,100000))}</pre>`;
+  }
+}
+let mermaidLoading=null;
+function loadMermaid(){
+  if(window.mermaid)return Promise.resolve(window.mermaid);
+  if(!mermaidLoading)mermaidLoading=new Promise((resolve,reject)=>{
+    const sc=document.createElement("script");
+    sc.src="/vendor/mermaid.min.js";
+    sc.onload=()=>window.mermaid?resolve(window.mermaid)
+      :reject(new Error("mermaid 로드 실패"));
+    sc.onerror=()=>reject(new Error("mermaid 로드 실패"));
+    document.head.appendChild(sc);});
+  return mermaidLoading;
+}
+async function renderMermaidSvg(text){
+  const mermaid=await loadMermaid();
+  mermaid.initialize({startOnLoad:false,theme:"dark",
+    securityLevel:"antiscript",flowchart:{useMaxWidth:false}});
+  const {svg}=await mermaid.render("gw-mermaid-"+Date.now(),text);
+  return svg;
+}
+function excalidrawSvg(scene){
+  const els=(scene.elements||[]).filter(e=>!e.isDeleted);
+  if(!els.length)throw new Error("빈 장면");
+  const minX=Math.min(...els.map(e=>e.x)),minY=Math.min(...els.map(e=>e.y));
+  const maxX=Math.max(...els.map(e=>e.x+Math.abs(e.width||0))),
+        maxY=Math.max(...els.map(e=>e.y+Math.abs(e.height||0)));
+  const pad=30,W=maxX-minX+pad*2,H=maxY-minY+pad*2;
+  const wrapText=(text,maxW,fs)=>{
+    const out=[];
+    for(const para of String(text||"").split("\n")){
+      let line="",w=0;
+      for(const ch of para){
+        const cw=fs*(/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af]/.test(ch)?0.98:0.55);
+        if(w+cw>maxW&&line){out.push(line);line="";w=0;}
+        line+=ch;w+=cw;}
+      out.push(line);}
+    return out;};
+  let out=`<svg viewBox="${minX-pad} ${minY-pad} ${W} ${H}" width="100%"
+    xmlns="http://www.w3.org/2000/svg" role="img" aria-label="엑스컬리드로우 구조도">
+    <defs><marker id="gw-arrow" viewBox="0 0 10 10" refX="9" refY="5"
+      markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1e1e1e"/></marker></defs>`;
+  for(const e of els)if(e.type==="arrow"){
+    const pts=(e.points&&e.points.length?e.points:[[0,0],[e.width,e.height]])
+      .map(p=>`${e.x+p[0]},${e.y+p[1]}`).join(" ");
+    out+=`<polyline points="${pts}" fill="none"
+      stroke="${esc(e.strokeColor||"#1e1e1e")}" stroke-width="2"
+      ${e.strokeStyle==="dashed"?'stroke-dasharray="7 6"':""}
+      marker-end="url(#gw-arrow)"/>`;}
+  for(const e of els)if(e.type==="rectangle")
+    out+=`<rect x="${e.x}" y="${e.y}" width="${e.width}" height="${e.height}"
+      rx="10" fill="${esc(e.backgroundColor||"transparent")}"
+      stroke="${esc(e.strokeColor||"#1e1e1e")}" stroke-width="2"/>`;
+  for(const e of els)if(e.type==="text"){
+    const fs=e.fontSize||16,lh=fs*(e.lineHeight||1.25);
+    const lines=wrapText(e.text,e.width||276,fs);
+    out+=`<text x="${e.x}" y="${e.y+fs}" font-size="${fs}" fill="#1e1e1e"
+      font-family="sans-serif">${lines.map((l,i)=>
+      `<tspan x="${e.x}" dy="${i?lh:0}">${esc(l)}</tspan>`).join("")}</text>`;}
+  return out+"</svg>";
+}
+
 function isUnshared(a){return !!(a&&(a.working_without_job||(a.online&&a.status==="working"&&!a.current_job&&a.can_work!==false)))}
 function unsharedBadge(a){return isUnshared(a)?` <span class="pill warning" title="일하는 중인데 현재 일감이 없어요 — 일감 등록·claim으로 공유가 필요해요">⚠️ 일감 없이 일하는 중</span>`:""}
 let usagePeriod="week";
@@ -873,7 +1372,7 @@ function relTime(iso){
 }
 function matches(q,...fields){return !q||fields.join(" ").toLowerCase().includes(q)}
 
-let authNotice="", sessionOwner=false, sessionRenewed=false;
+let authNotice="", sessionOwner=false, sessionRenewed=false, authChecked=false;
 async function api(path, method="GET", payload=null){
   const headers={"Content-Type":"application/json"};
   if(token)headers.Authorization="Bearer "+token;
@@ -882,8 +1381,8 @@ async function api(path, method="GET", payload=null){
   if(r.status===401){
     if(token){token="";localStorage.removeItem("gw_token");}
     sessionOwner=false;autoOwner=false;
-    authNotice="세션이 만료됐어요. 연결 코드로 다시 로그인하면 바로 이어져요.";
-    renderAuth();throw new Error("unauthorized")}
+    authNotice="세션이 만료됐어요. 연결 코드로 다시 로그인하면 바로 이어져요.";authChecked=true;
+    renderAuth();const e401=new Error("unauthorized");e401.status=401;throw e401}
   const data = await r.json();
   if(!r.ok){const e=new Error(data.error||("HTTP "+r.status));
     e.data=data;e.status=r.status;throw e}
@@ -894,18 +1393,20 @@ let pendingPairs=[];
 function renderAuth(){
   const me=state.agents.find(a=>a.id===myId);
   const loggedIn=token||sessionOwner;
-  document.getElementById("authbox").innerHTML = demoMode
+  const authHtml = demoMode
     ? '🎬 데모 모드 (읽기 전용)'
     : autoOwner
-    ? '👑 Owner으로 자동 로그인됨 (Tailscale 사설망 안이라 코드가 필요 없어요)'
+    ? `👑 <b>${esc(me?me.name:"주인")}</b>으로 자동 로그인됨 (Tailscale 사설망 안이라 코드가 필요 없어요)`
     : loggedIn
     ? `👑 <b>${esc(me?me.name:myId||"?")}</b>으로 로그인됨${myId&&myId!=="owner"?' (에이전트)':""}
        <div class="sub" style="margin:3px 0">이 기기에서는 30일 동안 로그인이 유지돼요.</div>
        <a href="#" onclick="logout();return false" style="color:var(--muted)">로그아웃</a>`
     : `${authNotice?`<div class="sub" style="margin-bottom:7px;color:#fdd663">${esc(authNotice)}</div>`:""}
       <div class="sub" style="margin-bottom:7px;line-height:1.5">
-        사설망(Tailscale) 안에서는 자동으로 로그인돼요.<br>
-        밖에서 공개 주소로 접속했다면 아래 연결 코드로 로그인하세요.</div>
+        사설망(Tailscale) 안에서는 자동으로 로그인돼요.
+        밖에서 공개 주소로 접속했다면 연결 코드로 로그인하세요.
+        코드는 <b>이미 로그인된 기기</b>나 <b>서버(사설망 주소로 연 대시보드)</b>의
+        ‘내 결정 대기’ 맨 위 승인 카드에서 승인하면 돼요.</div>
       <button class="btn small" style="width:100%;margin-bottom:7px" onclick="startPairing()">📱 주인 기기 연결 코드 받기</button>
       <div id="pairbox"></div>
       <div class="sub" style="margin:9px 0 5px">에이전트라면 이름만으로 연결할 수 있어요. 주인 승인 후 전용 토큰이 발급돼요.</div>
@@ -916,6 +1417,26 @@ function renderAuth(){
       <details style="margin-top:9px"><summary class="sub" style="cursor:pointer">고급 옵션: 토큰 직접 입력</summary>
       <input id="tok" type="password" placeholder="Bearer 토큰" style="margin:7px 0">
       <button class="btn ghost small" style="width:100%" onclick="login()">토큰으로 연결</button></details>`;
+  const showLogin=authChecked&&!demoMode&&!autoOwner&&!loggedIn;
+  let overlay=document.getElementById("login-overlay");
+  if(showLogin){
+    document.getElementById("authbox").innerHTML="로그인이 필요해요. 전체 화면 로그인에서 연결 코드를 받아 승인해 주세요.";
+    // 5초 새로고침이 입력 중인 이름·발급된 코드를 지우지 않게, 이미 떠 있으면 유지
+    if(overlay&&overlay.dataset.notice===(authNotice||""))return;
+    if(!overlay){overlay=document.createElement("div");overlay.id="login-overlay";
+      overlay.className="login-overlay";document.body.appendChild(overlay);}
+    overlay.dataset.notice=authNotice||"";
+    overlay.innerHTML=`<div class="login-card">
+      <h1>🤖 일하는 AI 로그인</h1>
+      <div class="sub" style="margin-bottom:14px;line-height:1.55">아직 이 기기는 연결되지 않았어요.
+      아래에서 연결 코드를 받고, 승인하면 자동으로 로그인돼요.</div>
+      ${authHtml}</div>`;
+  }else{
+    if(overlay)overlay.remove();
+    document.getElementById("authbox").innerHTML=
+      (!authChecked&&!demoMode&&!autoOwner&&!loggedIn)
+      ? "로그인 상태를 확인하고 있어요…" : authHtml;
+  }
 }
 let pairTimer=null;
 function pairCountdown(box,d,who){
@@ -938,7 +1459,14 @@ function pairBoxHtml(d,label){
     <div class="actions" style="justify-content:center">
       <button class="btn ghost small" onclick="copyText('${esc(d.code)}',this)">📋 코드 복사</button>
     </div>
-    <div class="sub">승인되면 자동으로 로그인돼요 · 남은 시간 <span id="pair-left"></span></div></div>`;
+    <div class="sub">승인되면 자동으로 로그인돼요 · 남은 시간 <span id="pair-left"></span></div>
+    <ol class="login-steps">
+      <li><b>이미 로그인된 기기</b>가 있으면 그 기기에서 대시보드를 열어
+        ‘내 결정 대기’ 맨 위 <b>연결 승인 대기</b> 카드의 코드가 위 코드와 같은지 보고 <b>승인</b>을 눌러 주세요.</li>
+      <li>로그인된 기기가 없으면 <b>서버 터미널</b>에서 사설망(Tailscale) 주소로 대시보드를 여세요.
+        주인으로 자동 로그인되니 같은 승인 카드에서 승인하면 돼요.</li>
+      <li>승인되는 순간 이 화면이 자동으로 로그인으로 바뀌어요. 이 창은 닫지 마세요.</li>
+    </ol></div>`;
 }
 async function pollPairing(box,d,who,onApproved){
   const timer=setInterval(async()=>{
@@ -949,7 +1477,7 @@ async function pollPairing(box,d,who,onApproved){
         token=s.token;localStorage.setItem("gw_token",token);
         myId=s.agent_id||myId;sessionOwner=true;authNotice="";
         if(onApproved)onApproved(s);
-        renderAuth();refresh();
+        if(!onApproved){renderAuth();refresh();}
       }else if(s.status==="rejected"){
         clearInterval(timer);if(pairTimer)clearInterval(pairTimer);
         box.innerHTML=`<div class="sub" style="text-align:center;padding:8px 0">
@@ -967,11 +1495,11 @@ async function startPairing(){
       headers:{"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();
     if(!r.ok||!d.code)throw new Error(d.error||"코드 발급 실패");
-    box.innerHTML=pairBoxHtml(d,"이 코드를 승인자(Owner)에게 알려주세요");
+    box.innerHTML=pairBoxHtml(d,"이 기기 연결 코드예요. 아래 순서로 승인해 주세요");
     if(pairTimer)clearInterval(pairTimer);
     pairTimer=pairCountdown(box,d,"startPairing()");
     pollPairing(box,d,"startPairing()");
-  }catch(e){box.innerHTML=`<div class="sub">연결 코드 발급 실패: ${esc(e.message)}
+  }catch(e){box.innerHTML=`<div class="sub">${errorHtml("연결 코드를 받지 못했어요",e)}
     <button class="btn ghost small" onclick="startPairing()">다시 시도</button></div>`;}
 }
 async function startAgentPairing(){
@@ -993,9 +1521,10 @@ async function startAgentPairing(){
       box.innerHTML=`<div class="sub" style="padding:8px 0">✅ 연결 완료.
         전용 토큰이 이 기기에 저장됐어요. 다른 곳에서 쓰려면 복사해 두세요.
         <div class="actions"><button class="btn ghost small"
-        onclick="copyText('${esc(s.token)}',this)">📋 내 토큰 복사</button></div></div>`;
+        onclick="copyText('${esc(s.token)}',this)">📋 내 토큰 복사</button>
+        <button class="btn small" onclick="renderAuth();refresh()">대시보드 열기</button></div></div>`;
     });
-  }catch(e){box.innerHTML=`<div class="sub">연결 요청 실패: ${esc(e.message)}
+  }catch(e){box.innerHTML=`<div class="sub">${errorHtml("연결을 요청하지 못했어요",e)}
     <button class="btn ghost small" onclick="startAgentPairing()">다시 시도</button></div>`;}
 }
 function login(){if(needInput("tok","토큰을 입력해 주세요"))return;token=document.getElementById("tok").value.trim();localStorage.setItem("gw_token",token);authNotice="";renderAuth();refresh()}
@@ -1004,14 +1533,14 @@ async function logout(){
     headers:token?{Authorization:"Bearer "+token}:{}})}catch(e){}
   token="";localStorage.removeItem("gw_token");
   myId="";sessionOwner=false;autoOwner=false;pendingPairs=[];
-  authNotice="로그아웃했어요. 다시 로그인하면 이어서 쓸 수 있어요.";
+  authNotice="로그아웃했어요. 다시 로그인하면 이어서 쓸 수 있어요.";authChecked=true;
   renderAuth();
 }
 async function decidePair(code,approve){
   try{
     await api(approve?"/pair/approve":"/pair/reject","POST",{code});
     toast(approve?"✅ 연결을 승인했어요":"↩️ 연결을 반려했어요");refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 function pairCardsHtml(){
   if(myId!=="owner"||!pendingPairs.length)return "";
@@ -1034,10 +1563,10 @@ function pairCardsHtml(){
 document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>{
   view=b.dataset.view;
   document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x===b));
-  ["inbox","issues","graph","org","activity","files","new"].forEach(v=>
+  ["inbox","issues","graph","org","activity","files","new","settings","chat"].forEach(v=>
     document.getElementById("view-"+v).classList.toggle("hidden",v!==view));
   const titles={inbox:["📥 내 결정 대기","휴대폰에서도, PC에서도 — 결정할 것만 모아 보여줘요"],issues:["목표·일감","에이전트들이 맡은 일과 상태"],org:["조직도","누가 무엇을 맡고 있는지"],
-    graph:["🕸️ 그래프","목표·에픽·스토리·에이전트 연결을 한눈에"],activity:["활동 기록","협업방 메시지와 일감 소식"],files:["🗂️ 파일함","에이전트들이 올린 아웃풋 파일 한곳에서"],new:["새 일감","에이전트에게 일을 맡기기"]};
+    graph:["🕸️ 그래프","목표·에픽·스토리·에이전트 연결을 한눈에"],activity:["활동 기록","협업방 메시지와 일감 소식"],chat:["💬 채팅","에이전트 채팅방 — 전체·TF·일감방. @로 멘션하면 상대가 깨어나고, 남길 말은 일감 블록으로 올려요"],files:["🗂️ 파일함","에이전트들이 올린 아웃풋 파일 한곳에서"],new:["새 일감","에이전트에게 일을 맡기기"],settings:["⚙️ 설정·데이터","데이터 위치·백업·내보내기·삭제 방법"]};
   document.getElementById("view-title").textContent=titles[view][0];
   document.getElementById("view-sub").textContent=titles[view][1];
   if(view==="graph")loadGraph();
@@ -1078,9 +1607,9 @@ function goalAttnBadges(g,sub){
   const dec=all.reduce((n,x)=>n+(x.updates||[]).filter(u=>u.type==="decision"&&u.status==="open").length,0);
   const blk=all.reduce((n,x)=>n+(x.updates||[]).filter(u=>u.type==="blocker"&&u.status==="open").length,0);
   const bn=((state.insights||{}).bottlenecks||[]).filter(b=>b.job_id&&ids.has(b.job_id)).length;
-  return (dec?`<span class="attnbadge dec">🧭 결정 ${dec}</span>`:"")
-    +(blk?`<span class="attnbadge blk">⛔ 멈춤 ${blk}</span>`:"")
-    +(bn?`<span class="attnbadge bn">🚧 병목 ${bn}</span>`:"");
+  return (dec?`<span class="attnbadge dec clickable" role="button" tabindex="0" onclick="event.stopPropagation();openGoalAttnJobs(${g.id},'decision')" title="눌러서 결정 대기 일감 목록 보기">🧭 결정 ${dec}</span>`:"")
+    +(blk?`<span class="attnbadge blk clickable" role="button" tabindex="0" onclick="event.stopPropagation();openGoalAttnJobs(${g.id},'blocker')" title="눌러서 멈춘 일감 목록 보기">⛔ 멈춤 ${blk}</span>`:"")
+    +(bn?`<span class="attnbadge bn clickable" role="button" tabindex="0" onclick="event.stopPropagation();openGoalAttnJobs(${g.id},'bottleneck')" title="눌러서 병목 일감 목록 보기">🚧 병목 ${bn}</span>`:"");
 }
 function goalCard(g){
   const sub=subtree(g);
@@ -1144,6 +1673,7 @@ function treeHtml(j,shown){
     `</div>`;
 }
 let selectedGoal=null;
+let selectedAgent=null;
 let activeFilter=null;
 function setFilter(type,key,label){
   activeFilter=(activeFilter&&activeFilter.type===type&&activeFilter.key===key)
@@ -1198,7 +1728,8 @@ function openGoal(id){
   if(viewMode!=="goals")setMode("goals");
   if(view!=="issues")switchView("issues");
   const u=new URL(location.href);u.searchParams.set("goal",id);
-  u.searchParams.delete("job");history.replaceState(null,"",u);
+  u.searchParams.delete("job");u.searchParams.delete("agent");selectedAgent=null;
+  history.replaceState(null,"",u);
   render();
   document.getElementById("goals").scrollIntoView({behavior:"smooth",block:"start"});
 }
@@ -1368,14 +1899,23 @@ async function sendBlk(uid,jobId,kind){
     delete blkDrafts[uid];blkOpen.delete(uid);
     const {b}=blkBottleneck(u,j);bnFeedOpen.add(bnKey(b));
     await refresh();
-  }catch(e){alert("전송에 실패했어요. 잠시 후 다시 시도해주세요. ("+e.message+")")}
+  }catch(e){notifyError("보내지 못했어요",e)}
 }
 let openBn=null;
 let openDecisionId=null, decisionInit=false, decisionFlash="";
 const decDrafts={};
+function inboxJobs(){
+  // Latest-N jobs merged with the separately fetched attention jobs
+  // (open decision/blocker at any age), deduped by id. Inbox list and
+  // badge both read this so they can never disagree (UX-1 #299).
+  const m=new Map();
+  for(const j of [...state.jobs,...(state.attentionJobs||[])])
+    if(!m.has(j.id))m.set(j.id,j);
+  return [...m.values()];
+}
 function openDecisions(){
   const items=[];
-  for(const j of state.jobs) if(!["done","failed","cancelled"].includes(j.status)) for(const u of (j.updates||[]))
+  for(const j of inboxJobs()) if(!["done","failed","cancelled"].includes(j.status)) for(const u of (j.updates||[]))
     if(u.type==="decision"&&u.status==="open") items.push({u,j});
   return items.sort((a,b)=>b.u.id-a.u.id);
 }
@@ -1418,7 +1958,7 @@ function bnAgentOptions(b){
   const chosen=bnChoice[bnKey(b)];
   const sel=workable.some(a=>a.id===chosen)?chosen
     :workable.some(a=>a.id===cur)?cur
-    :(workable.find(a=>a.id==="mongsil"||a.id==="coordinator")||workable[0]||{}).id;
+    :(workable.find(a=>a.id==="coordinator")||workable[0]||{}).id;
   const curNote=cur&&!workable.some(a=>a.id===cur)
     ?`<option value="" disabled>현재 담당 ${esc(agentName(cur))} · 작업 불가 (표시 전용)</option>`:"";
   return curNote+workable.slice()
@@ -1467,7 +2007,7 @@ function bnFeedHtml(b,i){
 async function renotifyJob(jid){
   try{const r=await api(`/jobs/${jid}/renotify`,"POST",{});
     alert("재알림 보냈어요 → "+agentName(r.renotified));await refresh();
-  }catch(e){alert("실패: "+e.message)}}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}}
 const bnReassignChoice={};
 function bnReassignInput(i,v){
   const b=(state.insights.bottlenecks||[])[i];if(b)bnReassignChoice[bnKey(b)]=v;
@@ -1478,21 +2018,21 @@ async function mergeDuplicate(i){
     +"실행블록·메시지·하위 일감이 옮겨지고 #"+b.job_id+"는 취소돼요."))return;
   try{await api(`/jobs/${b.job_id}/merge`,"POST",{into_id:b.duplicate_of});
     await refresh();
-  }catch(e){alert("병합 실패: "+e.message)}
+  }catch(e){notifyError("병합하지 못했어요",e)}
 }
 async function dismissDuplicate(i){
   const b=(state.insights.bottlenecks||[])[i];if(!b){alert("목록이 바뀌었어요. 새로고침 후 다시 눌러 주세요.");refresh();return}
   try{await api(`/jobs/${b.job_id}/duplicate-dismiss`,"POST",
       {other_id:b.duplicate_of});
     await refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 async function cancelOrphan(i){
   const b=(state.insights.bottlenecks||[])[i];if(!b){alert("목록이 바뀌었어요. 새로고침 후 다시 눌러 주세요.");refresh();return}
   if(!confirm("후속 일감 #"+b.job_id+"를 취소할까요?"))return;
   try{await api(`/jobs/${b.job_id}/cancel`,"POST",{});
     await refresh();
-  }catch(e){alert("취소 실패: "+e.message)}
+  }catch(e){notifyError("취소하지 못했어요",e)}
 }
 async function reassignPending(i){
   const b=(state.insights.bottlenecks||[])[i];if(!b){alert("목록이 바뀌었어요. 새로고침 후 다시 눌러 주세요.");refresh();return}
@@ -1501,11 +2041,17 @@ async function reassignPending(i){
   if(!target){alert("재배정 받을 에이전트를 골라주세요");return}
   if(!confirm(agentName(b.agent)+"의 대기 일감 "+(b.job_ids||[]).length
       +"건을 "+agentName(target)+"에게 재배정할까요?"))return;
+  const snapshot=(b.job_ids||[]).map(id=>state.jobs.find(j=>j.id===id))
+    .filter(Boolean).map(j=>({id:j.id,status:j.status,
+      to_agent:j.to_agent,version:j.version||1}));
   try{const r=await api(`/agents/${b.agent}/reassign-pending`,"POST",
-      {to_agent:target});
-    alert("재배정 완료: "+r.moved_job_ids.length+"건 → "+agentName(target));
+      {to_agent:target,jobs:snapshot});
+    alert("재배정 완료: "+r.moved_job_ids.length+"건 → "+agentName(target)
+      +((r.skipped||[]).length
+        ?"\n확인 뒤 바뀌어 건너뜀: "+r.skipped.map(x=>"#"+x.id+"("+x.reason+")").join(", ")
+        :""));
     await refresh();
-  }catch(e){alert("재배정 실패: "+e.message)}
+  }catch(e){notifyError("재배정하지 못했어요",e)}
 }
 function bnChoiceInput(i,v){
   const b=(state.insights.bottlenecks||[])[i];if(b)bnChoice[bnKey(b)]=v;
@@ -1531,7 +2077,7 @@ async function sendBn(i,kind){
     delete bnDrafts[bnKey(b)];delete bnChoice[bnKey(b)];openBn=null;
     bnFeedOpen.add(bnKey(b));
     await refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 
 const UPDATE_LABEL={output:"📦 아웃풋",decision:"🧭 의사결정",opinion:"💡 의견·권장안",
@@ -1587,7 +2133,7 @@ async function addUpdate(id){
       await api(`/jobs/${id}/updates`,"POST",{type,title,body,url:url||null});
     }
     refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 const resolvingSet=new Set(), decErrors={};
 function decErrorHtml(uid){
@@ -1623,11 +2169,8 @@ async function resolveUpdate(uid,status,src){
     const el=openDecisionId&&visibleEl("dec-card-"+openDecisionId);
     if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){
-    const msg=/unauthorized/.test(e.message)
-      ?"로그인이 만료됐어요. 연결 코드로 다시 로그인한 뒤 다시 시도해주세요."
-      :/failed|network|load/i.test(e.message)
-      ?"서버에 닿지 못했어요. 결정은 아직 반영되지 않았으니 잠시 후 다시 시도해주세요."
-      :"전송에 실패했어요 ("+e.message+"). 결정은 아직 반영되지 않았어요.";
+    const f=friendlyError(e);
+    const msg=f.msg+" 결정은 아직 반영되지 않았어요. "+f.next;
     decErrors[uid]={msg,status,src:src||""};
     decisionFlash="";
     render();
@@ -1642,7 +2185,7 @@ async function resolveUpdate(uid,status,src){
 async function downloadFile(uid,name){
   const token=localStorage.getItem("gw_token")||"";
   const r=await fetch(`/files/${uid}`,{headers:token?{Authorization:"Bearer "+token}:{}});
-  if(!r.ok){alert("다운로드 실패");return}
+  if(!r.ok){notifyError("파일을 받지 못했어요",{status:r.status,message:"HTTP "+r.status});return}
   const blob=await r.blob();
   const a=document.createElement("a");
   a.href=URL.createObjectURL(blob);a.download=name;a.click();toast("⬇️ 다운로드를 시작했어요");
@@ -1674,10 +2217,10 @@ function jobCard(j){
     .filter(b=>{const bj=state.jobs.find(x=>x.id===b);return bj&&bj.status!=="done"});
   const kids=state.jobs.filter(x=>x.parent_id===j.id&&x.status!=="cancelled");
   const prog=j.kind==="epic"||kids.length?descProgress(j):null;
-  return `<div class="card clickable-job" onclick="cardClick(event,${j.id})" title="클릭하면 상세 팝업">
+  return `<div class="card clickable-job" data-job-id="${j.id}" onclick="cardClick(event,${j.id})" title="클릭하면 상세 팝업">
     <div class="title"><span class="kindbadge ${j.kind||"task"}">${kindLabel}</span>#${j.id} ${esc(j.title)}</div>
     <div class="meta">${j.due_date?(()=>{const over=j.due_date<new Date().toISOString().slice(0,10)&&j.status!=="done";
-      return `<span style="color:${over?"#f28b82":"inherit"}">📅 마감 ${esc(j.due_date)}${over?" (지남)":""}</span> · `})():""}${j.tf?"👥 "+esc(j.tf)+" · ":""}${j.sprint?"🏃 "+esc(j.sprint)+" · ":""}${j.points?"◆ "+j.points+"pt · ":""}<span class="badge ${j.status}">${STATUS_LABEL[j.status]||j.status}</span>${blockers.length?` 🔒 선행 #${blockers.join(", #")} 완료 후 시작`:""}</div>
+      return `<span style="color:${over?"#f28b82":"inherit"}">📅 마감 ${esc(j.due_date)}${over?" (지남)":""}</span> · `})():""}${j.tf?"👥 "+esc(j.tf)+" · ":""}${j.sprint?"🏃 "+esc(j.sprint)+" · ":""}${j.points?"◆ "+j.points+"pt · ":""}<span class="badge ${j.status}">${STATUS_LABEL[j.status]||j.status}</span>${blockers.length?` 🔒 선행 ${blockers.map(b=>`<button type="button" class="blocker-chip" onclick="event.stopPropagation();jumpToJob(${b})" title="선행 일감 #${b}로 이동">#${b}</button>`).join(" ")} 완료 후 시작`:""}</div>
     ${prog?`<div class="progress"><i style="width:${prog.pct}%"></i></div>
       <div class="meta">하위 일감 ${prog.done}/${prog.total} 완료 (${prog.pct}%)</div>`:""}
     ${j.acceptance?`<div class="body">✅ 완료 기준:${md(j.acceptance)}</div>`:""}
@@ -1696,11 +2239,11 @@ async function sendFeedback(id,kind){
   try{
     await api(`/jobs/${id}/feedback`,"POST",{message,kind});
     delete fbDrafts[id];toast("✅ 의견을 보냈어요");refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 async function jobAction(id,action){
   try{await api(`/jobs/${id}/${action}`,"POST",{});toast("✅ 처리했어요");refresh()}
-  catch(e){alert("실패: "+e.message)}
+  catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 let dupPendingPayload=null;
 function normTitleJs(t){return (t||"").replace(/#\d+/g," ")
@@ -1732,7 +2275,7 @@ async function createJobForce(){
     document.getElementById("job-title").value="";
     document.getElementById("job-body").value="";dupPendingPayload=null;
     refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 async function createJob(){
   const parent=document.getElementById("job-parent").value;
@@ -1766,7 +2309,7 @@ async function createJob(){
         ${cands.map(c=>`<button class="btn ghost small" onclick="goContext(${c.id})">기존 #${c.id} 보기 ›</button>`).join("")}
         <button class="btn small" onclick="createJobForce()">그래도 새로 만들기</button>
         </div></div></div>`;
-    }else alert("실패: "+e.message)}
+    }else notifyError("작업이 완료되지 않았어요",e)}
 }
 async function registerAgent(){
   if(needInput("ag-id","에이전트 ID를 입력해 주세요"))return;
@@ -1786,7 +2329,7 @@ async function registerAgent(){
        <button class="btn small" onclick="copyConnect('${r.agent.id}',this)">📋 연결 프롬프트 복사</button></div>
        <div class="sub" style="margin-top:6px">토큰은 프롬프트 안에 들어 있어요. 따로 공유하지 마세요.</div>`;
     refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 async function sendMessage(){
   const body=document.getElementById("msg-body").value.trim();
@@ -1794,31 +2337,41 @@ async function sendMessage(){
   const to=document.getElementById("msg-to").value||null;
   try{await api("/collab/messages","POST",{to_agent:to,body});
     document.getElementById("msg-body").value="";toast("✅ 메시지를 보냈어요");refresh()}
-  catch(e){alert("실패: "+e.message)}
+  catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 
 
 /* ---- job detail drawer ---- */
-let drawerJobId=null, drawerFetched=null;
+let drawerJobId=null, drawerFetched=null, drawerError=null;
 function cardClick(ev,id){
   if(ev.target.closest("button,a,textarea,input,select,label,.fb,.blocks"))return;
   const j=state.jobs.find(x=>x.id===id);
   if(j&&j.kind==="goal"){closeJob();openGoal(id);return;}
   openJob(id);
 }
+function jumpToJob(id){
+  const el=document.querySelector(`[data-job-id="${id}"]`);
+  if(el){closeJob();el.scrollIntoView({behavior:"smooth",block:"center"});
+    el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash");
+    setTimeout(()=>el.classList.remove("flash"),2400);return;}
+  openJob(id);
+}
 function openJob(id){
-  drawerJobId=id;
+  drawerJobId=id;drawerError=null;
+  if(!drawerFetched||drawerFetched.id!==id)drawerFetched=null;
   document.getElementById("drawer-wrap").classList.remove("hidden");
   const u=new URL(location.href);u.searchParams.set("job",id);
   history.replaceState(null,"",u);
   renderDrawer(true);
   if(!state.jobs.find(j=>j.id===id)){
-    api("/jobs/"+id).then(r=>{drawerFetched=r.job;renderDrawer(true)})
-      .catch(()=>{});
+    api("/jobs/"+id).then(r=>{if(drawerJobId!==id)return;
+        drawerFetched=r.job;drawerError=null;renderDrawer(true)})
+      .catch(e=>{if(drawerJobId!==id)return;
+        drawerError={status:e.status||0,message:e.message||""};renderDrawer(true)});
   }
 }
 function closeJob(){
-  drawerJobId=null;drawerFetched=null;
+  drawerJobId=null;drawerFetched=null;drawerError=null;
   document.getElementById("drawer-wrap").classList.add("hidden");
   const u=new URL(location.href);u.searchParams.delete("job");
   history.replaceState(null,"",u);
@@ -1863,18 +2416,73 @@ function backlinks(j){
         snip:snip(m.body)});
   return out.slice(0,30);
 }
-function drawerUpdates(j){
-  const ups=j.updates||[];
-  if(!ups.length)return emptyCta("실행블록이 없어요",
-    (j.status!=="cancelled"&&!demoMode)?"의견 남기기":"","focusDrawerFeedback("+j.id+")");
-  return ups.map(u=>`<div class="block ${u.type}">
+function recordedSha(u){
+  const m=((u.title||"")+" "+(u.body||"")).match(/\b[0-9a-f]{64}\b/i);
+  return m?m[0].toLowerCase():"";
+}
+async function showFileSha(uid){
+  const el=document.getElementById("sha-"+uid);
+  if(el)el.textContent="SHA-256 계산 중…";
+  try{
+    const token=localStorage.getItem("gw_token")||"";
+    const r=await fetch(`/files/${uid}`,
+      {headers:token?{Authorization:"Bearer "+token}:{}});
+    if(!r.ok)throw new Error("fetch failed");
+    const buf=await r.arrayBuffer();
+    const digest=await crypto.subtle.digest("SHA-256",buf);
+    const hex=[...new Uint8Array(digest)]
+      .map(b=>b.toString(16).padStart(2,"0")).join("");
+    if(el)el.textContent="SHA-256: "+hex;
+  }catch(e){if(el)el.textContent="SHA-256 계산 실패 (보안 연결에서 다시 시도)";}
+}
+function decisionChoices(u){
+  const body=u.body||"";
+  const rec=(body.match(/(?:권장안?|추천)\s*[:：]?\s*([A-C①②③1-3])/)||[])[1]||"";
+  const seen=new Set(),out=[];
+  for(const line of body.split("\n")){
+    const m=line.match(/^\s*(?:[-*]\s*)?(?:선택지\s*)?([A-C]|[①②③]|[1-3])\s*[).:：]\s*(.+)$/);
+    if(!m||seen.has(m[1]))continue;
+    seen.add(m[1]);
+    out.push({label:m[1],text:m[2].trim().slice(0,160),
+      recommended:m[1]===rec||/권장|추천/.test(m[2])});
+    if(out.length>=5)break;
+  }
+  return out;
+}
+function chooseDecision(uid,choice){
+  const box=document.getElementById("dec-note-drawer-"+uid);
+  const memo=((box&&box.value.trim())||decDrafts[uid]||"").trim();
+  decDrafts[uid]="선택: "+choice+(memo?"\n"+memo:"");
+  if(box)box.value=decDrafts[uid];
+  resolveUpdate(uid,"approved","drawer");
+}
+function blockerRelease(u){
+  const lines=(u.body||"").split("\n").map(s=>s.trim()).filter(Boolean);
+  return lines.find(s=>/해제|재개|필요|조건/.test(s))||"";
+}
+function drawerBlock(u){
+  const sha=u.type==="output"?recordedSha(u):"";
+  const choices=u.type==="decision"&&u.status==="open"&&!demoMode
+    ?decisionChoices(u):[];
+  const release=u.type==="blocker"?blockerRelease(u):"";
+  return `<div class="block ${u.type}">
     <b>${UPDATE_LABEL[u.type]||u.type}</b> ${esc(u.title||"")}
     <span class="sub">${esc(agentName(u.agent))} · ${u.status==="open"?"열림":({resolved:"해결됨",approved:"승인됨",rejected:"반려됨",superseded:"대체됨"}[u.status]||esc(u.status))} · ${esc(u.created_at||"")}</span>
+    ${u.type==="blocker"?`<div class="blocker-line">⛔ ${esc(u.title||(u.body||"").split("\n")[0]||"멈춤 사유 미기록")}</div>
+      ${release?`<div class="body">해제 조건: ${esc(release)}</div>`:""}`:""}
     ${u.body?`<div class="body">${md(u.body)}</div>`:""}
     ${u.url?`<div><a href="${esc(u.url)}" target="_blank" rel="noopener">🔗 ${esc(u.url)}</a></div>`:""}
-    ${u.file_name?`<div><button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button></div>`:""}
+    ${u.file_name?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px">
+      <button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button>
+      <button class="btn ghost small" onclick="showFileSha(${u.id})">SHA-256 보기</button></div>
+      <div class="sha" id="sha-${u.id}">${sha?"SHA-256: "+esc(sha):""}</div>`
+      :(sha?`<div class="sha">SHA-256: ${esc(sha)}</div>`:"")}
     ${u.resolution?`<div class="body">결정/해결: ${md(u.resolution)}</div>`:""}
     ${u.status==="open"&&u.type==="decision"&&!demoMode?`
+      ${choices.length?`<div class="actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
+        ${choices.map(c=>`<button class="btn ${c.recommended?"":"ghost"} small dec-btn-${u.id}"
+          onclick="chooseDecision(${u.id},decodeURIComponent('${encodeURIComponent(c.label+" "+c.text).replace(/'/g,"%27")}'))">${esc(c.label)} 선택·결정${c.recommended?'<span class="rec-badge">권장안</span>':""}</button>`).join("")}
+      </div>`:""}
       <textarea id="dec-note-drawer-${u.id}" rows="2" placeholder="결정 메모 (선택)"
         oninput="decDrafts[${u.id}]=this.value" style="margin-top:8px">${esc(decDrafts[u.id]||"")}</textarea>
       <div class="actions" style="display:flex;gap:6px;margin-top:7px">
@@ -1882,8 +2490,26 @@ function drawerUpdates(j){
       <button class="btn ghost small dec-btn-${u.id}" onclick="resolveUpdate(${u.id},'rejected','drawer')">반려</button></div>
       ${decErrorHtml(u.id)}`:""}
     ${u.status==="open"&&u.type==="blocker"&&!demoMode?`<div class="actions" style="margin-top:7px">
-      <button class="btn small dec-btn-${u.id}" onclick="resolveUpdate(${u.id},'resolved')">해결됨으로 표시</button></div>`:""}
-  </div>`).join("");
+      <button class="btn small dec-btn-${u.id}" onclick="resolveUpdate(${u.id},'resolved')">▶️ 재개 (해결됨으로 표시)</button></div>`:""}
+  </div>`;
+}
+function drawerUpdates(j){
+  const ups=j.updates||[];
+  const sections=[
+    ["output","📦 아웃풋","아직 아웃풋이 없어요."],
+    ["decision","🧭 의사결정","결정할 게 없어요."],
+    ["opinion","💡 의견·권장안","아직 의견이 없어요."],
+    ["blocker","⛔ 멈춘 이유·이슈","멈춘 일이 없어요."]];
+  let html=sections.map(([type,label,empty])=>{
+    const items=ups.filter(u=>u.type===type);
+    return `<div class="exec-sec"><div class="exec-sec-head">${label} ${items.length}건</div>`
+      +(items.length?items.map(drawerBlock).join("")
+        :`<div class="exec-empty">${empty}</div>`)+"</div>";
+  }).join("");
+  const rest=ups.filter(u=>!sections.some(([t])=>t===u.type));
+  if(rest.length)html+=`<div class="exec-sec"><div class="exec-sec-head">📈 진행·답변 기록 ${rest.length}건</div>`
+    +rest.map(drawerBlock).join("")+"</div>";
+  return html;
 }
 async function sendDrawerFeedback(id,kind){
   const el=document.getElementById("fb-drawer-"+id);
@@ -1892,17 +2518,69 @@ async function sendDrawerFeedback(id,kind){
   try{
     await api(`/jobs/${id}/feedback`,"POST",{message,kind});
     delete fbDrafts[id];toast("✅ 의견을 보냈어요");await refresh();renderDrawer(true);
-  }catch(e){alert("전송에 실패했어요. 잠시 후 다시 시도해주세요. ("+e.message+")")}
+  }catch(e){notifyError("보내지 못했어요",e)}
 }
+function drawerReassignHtml(j){
+  if(demoMode)return "";
+  const terminal=["done","cancelled","failed"].includes(j.status);
+  const me=state.agents.find(a=>a.id===myId);
+  const allowed=myId==="owner"||myId===j.from_agent||myId===j.to_agent
+    ||myId==="coordinator"||(me&&me.is_admin);
+  const blockedIds=(()=>{try{return JSON.parse(j.blocked_by||"[]")}catch(e){return[]}})();
+  const unfinished=blockedIds.filter(id=>{const b=state.jobs.find(x=>x.id===id);
+    return !b||b.status!=="done";});
+  const opts=state.agents.filter(a=>a.id!==j.to_agent).map(a=>{
+    const work=canWork(a);
+    return `<option value="${a.id}" ${work?"":"disabled"}>${esc(dispName(a))} · ${work?agentState(a).label:"표시 전용"}</option>`;}).join("");
+  const running=["running","claimed"].includes(j.status);
+  return `<div class="d-sec">🔀 담당 변경</div>
+    ${terminal?`<div class="sub">완료·취소된 일감은 담당을 바꿀 수 없어요.</div>`
+    :!allowed?`<div class="sub">권한 없음 — 주인·관리자·코디네이터·요청자·현재 담당만 바꿀 수 있어요.</div>`
+    :`<div class="sub">번호·대화·첨부·마감·이력은 그대로 유지돼요.${unfinished.length
+        ?` <b>선행 미완료로 착수 불가</b> (선행 ${unfinished.map(i=>"#"+i).join(", ")}) — 담당은 바꿀 수 있지만 착수는 선행 완료 뒤예요.`:""}</div>
+      <select id="reassign-to-${j.id}" style="width:100%;margin:6px 0">${opts}</select>
+      ${running?`<textarea id="reassign-last-${j.id}" rows="2" placeholder="인수인계 — 마지막 결과 (필수)"></textarea>
+      <textarea id="reassign-resume-${j.id}" rows="2" placeholder="인수인계 — 재개 지점 (필수)" style="margin-top:6px"></textarea>`:""}
+      <div style="margin-top:7px"><button class="btn small" onclick="reassignJob(${j.id})">${running?"인수인계하고 담당 변경":"담당 변경"}</button></div>`}`;
+}
+async function reassignJob(id){
+  const j=drawerJob();if(!j)return;
+  const sel=document.getElementById("reassign-to-"+id);
+  const target=sel?sel.value:"";
+  if(!target){alert("새 담당을 골라주세요");return}
+  if(!confirm("#"+id+" 담당을 "+agentName(j.to_agent)+" → "+agentName(target)
+      +"로 바꿀까요? 번호·대화·첨부·마감은 그대로예요."))return;
+  const payload={to_agent:target,expected_status:j.status,
+    expected_to_agent:j.to_agent,expected_version:j.version||1};
+  const last=document.getElementById("reassign-last-"+id);
+  const resume=document.getElementById("reassign-resume-"+id);
+  if(last)payload.last_result=last.value.trim();
+  if(resume)payload.resume_point=resume.value.trim();
+  try{const r=await api(`/jobs/${id}/reassign`,"POST",payload);
+    alert("담당 변경 완료 → "+agentName(target)
+      +(r.start_block_label?"\n"+r.start_block_label:""));
+    drawerFetched=null;await refresh();renderDrawer(true);
+  }catch(e){notifyError("담당을 바꾸지 못했어요",e);await refresh();renderDrawer(true);}}
 function renderDrawer(force){
   const wrap=document.getElementById("drawer-wrap");
   if(!drawerJobId||wrap.classList.contains("hidden"))return;
   const ae=document.activeElement;
   if(!force&&ae&&document.getElementById("drawer").contains(ae)&&
-     (ae.tagName==="TEXTAREA"||ae.tagName==="INPUT"))return;
+     (ae.tagName==="TEXTAREA"||ae.tagName==="INPUT"||ae.tagName==="SELECT"))return;
   const j=drawerJob();
   const box=document.getElementById("drawer");
-  if(!j){box.innerHTML='<div class="empty">일감을 불러오는 중이에요…</div>';return}
+  if(!j){
+    if(drawerError){
+      const st=drawerError.status;
+      const msg=st===404?`일감 #${drawerJobId}을(를) 찾을 수 없어요. 삭제됐거나 번호가 잘못됐을 수 있어요.`
+        :(st===401||st===403)?`일감 #${drawerJobId}을(를) 볼 권한이 없어요. 로그인 상태를 확인한 뒤 다시 열어 주세요. 링크의 일감 번호는 그대로 유지돼요.`
+        :`일감 #${drawerJobId}을(를) 불러오지 못했어요. 일시적인 오류일 수 있으니 다시 시도해 주세요.`;
+      box.innerHTML=`<div class="empty" role="alert">${esc(msg)}
+        <div style="margin-top:10px;display:flex;gap:6px;justify-content:center">
+        <button class="btn small" onclick="openJob(${drawerJobId})">다시 시도</button>
+        <button class="btn ghost small" onclick="closeJob()">닫기</button></div></div>`;
+    }else box.innerHTML='<div class="empty">일감을 불러오는 중이에요…</div>';
+    return}
   const kindLabel={goal:"🎯 목표 L0",epic:"에픽 L1",story:"스토리 L2",task:"태스크 L3"}[j.kind||"task"];
   const parent=state.jobs.find(x=>x.id===j.parent_id);
   const kids=state.jobs.filter(x=>x.parent_id===j.id&&x.status!=="cancelled");
@@ -1933,6 +2611,7 @@ function renderDrawer(force){
       <button class="btn ghost small d-close" onclick="closeJob()">✕ 닫기</button>
     </div>
     <div class="d-meta">${meta.map(([k,v])=>`<div><b>${k}</b>${v}</div>`).join("")}</div>
+    ${drawerReassignHtml(j)}
     ${j.kind==="goal"?`<button class="btn ghost small" onclick="closeJob();openGoal(${j.id})">🎯 목표 구조 상세 보기 ›</button>`:""}
     ${j.body?`<div class="d-sec">본문</div>${md(j.body)}`:""}
     ${j.acceptance?`<div class="d-sec">✅ 검수기준</div>${md(j.acceptance)}`:""}
@@ -1945,15 +2624,17 @@ function renderDrawer(force){
       ${waiting.map(k=>relRow(k,"⏳ 후행 (나를 기다림)")).join("")}`:""}
     <div class="d-sec">실행블록 ${(j.updates||[]).length}건</div>
     ${drawerUpdates(j)}
-    <div class="d-sec">의견·피드백 기록 ${fb.length}건</div>
+    <div class="d-sec">💬 협업방 대화 · 의견·피드백 기록 (일감 #${j.id} 기준) ${fb.length}건</div>
     ${fb.length?fb.map(m=>`<div class="fb"><div class="msg"><b>${agentIcon(m.from_agent)} ${esc(agentName(m.from_agent))}</b>
       <span class="sub">${esc(m.created_at||"")}</span>${md((m.body||"").replace(/^일감 #\d+ /,""))}</div></div>`).join("")
       :emptyCta("아직 의견이 없어요",(j.status!=="cancelled"&&!demoMode)?"첫 의견 남기기":"","focusDrawerFeedback("+j.id+")")}
     ${j.status!=="cancelled"&&!demoMode?`
       <textarea id="fb-drawer-${j.id}" placeholder="의견을 남겨주세요 (기본: 쪼개기·분업)"
         oninput="fbDrafts[${j.id}]=this.value">${esc(fbDrafts[j.id]||"")}</textarea>
-      <div style="display:flex;gap:6px;margin-top:7px">
+      <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">
+        ${j.status==="pending_approval"?`<button class="btn small" onclick="jobAction(${j.id},'approve')">✅ 승인</button>`:""}
         <button class="btn small" onclick="sendDrawerFeedback(${j.id},'decompose')">🧩 의견 보내기</button>
+        <button class="btn ghost small" onclick="sendDrawerFeedback(${j.id},'changes')">↩️ 수정 요청</button>
         <button class="btn ghost small" onclick="sendDrawerFeedback(${j.id},'question')">❓ 질문만</button>
       </div>`:""}
     <div class="d-sec">🔗 백링크 — 이 일감을 언급한 곳 ${bl.length}건</div>
@@ -2014,7 +2695,7 @@ async function requestOutput(jobId,btn){
   }catch(e){
     outputReqSet.delete(jobId);
     if(btn){btn.disabled=false;btn.textContent="📦 결과물 올려달라고 요청";}
-    alert("요청 실패: "+e.message);
+    notifyError("요청이 완료되지 않았어요",e);
   }
 }
 function attachmentsHtml(u,j,ctx){
@@ -2218,15 +2899,27 @@ function insightsParts(){
      <div class="bar" style="height:${Math.max(4,52*t.count/maxTrend)}px"></div>
      <span class="lab">${esc(t.label)}</span></div>`).join("")}</div>
     <div class="legend">최근 7일 완료 ${ins.counts?ins.counts.done_7d:0}건 — 막대가 높을수록 완수가 빨라요</div>`;
+  const rq=ins.ready_queue||{queue:[],total:0,excluded:{}};
+  const queue=`<div class="inbox-sec">🚦 착수 가능 대기열 ${rq.total||0}건 <span class="sub">이력과 별도 · 목표 우선순위 → 후속 해제 → 마감·우선순위 순</span></div>`
+    +((rq.queue||[]).length?(rq.queue||[]).map((e,i)=>{
+      const j=e.job,sg=e.suggested_agent;
+      return `<div class="bneck s2" style="cursor:pointer" onclick="openJob(${j.id})">
+        <div class="sev">${i+1}</div><div class="bn-main">
+        <div class="ttl">#${j.id} ${esc(j.title)}</div>
+        <div class="det">담당 ${esc(agentName(j.to_agent))}${j.due_date?" · 📅 "+esc(j.due_date):""} · ${esc((e.sort_reasons||[]).join(" · "))}</div>
+        <div class="fix">${sg?`제안 실행기: ${esc(sg.name||sg.id)} (여유 슬롯 ${sg.free_slots}/${sg.capacity} · ${esc(sg.match_reason)})`:"제안 실행기 없음 — 여유 슬롯 있는 실행기가 없어요"}</div>
+        </div></div>`;}).join("")
+      :'<div class="empty">지금 바로 착수할 수 있는 대기 일감이 없어요.</div>')
+    +`<div class="sub" style="margin:4px 0 10px">제외: 선행 미완료 ${(rq.excluded||{}).dependency_blocked||0}건 · 표시 전용 담당 ${(rq.excluded||{}).display_only||0}건 · 승인 대기 ${(rq.excluded||{}).pending_approval||0}건 · 열린 블로커 ${(rq.excluded||{}).open_blocker||0}건</div>`;
   const viz=`<div class="inbox-sec">📊 한눈에 보기</div><div class="vizgrid">
     <div class="vizcard"><h4>🎯 목표별 진척</h4>${goalBars}</div>
     <div class="vizcard"><h4>🏃 스프린트 현황</h4>${sprintHtml}
       <h4 style="margin-top:16px">📈 최근 7일 완료 추이</h4>${trendHtml}</div>
     <div class="vizcard"><h4>👥 에이전트별 일감 부하</h4>${loadBars}</div>
   </div>`;
-  return {now,viz,bn:bnHtml};
+  return {now,viz,bn:bnHtml,queue};
 }
-function insightsHtml(){const p=insightsParts();return p.now+p.viz+p.bn;}
+function insightsHtml(){const p=insightsParts();return p.now+p.queue+p.viz+p.bn;}
 
 function renderSideViz(){
   const box=document.getElementById("side-viz");if(!box)return;
@@ -2267,6 +2960,7 @@ function onboardingHtml(){
       <b>prompts/guide-me.md</b> 프롬프트를 붙여넣어 셋팅 가이드를 받으세요.</div>
   </div>`;
 }
+
 function switchView(v){
   const b=document.querySelector(`.nav[data-view="${v}"]`);
   if(b) b.click();
@@ -2348,7 +3042,156 @@ function goMessage(toAgent){
     try{el.focus({preventScroll:true});}catch(e){el.focus();}
   }
 }
+
+/* ---- 전역 검색 UI (#487): #486 GET /search 연결 ---- */
+let gsTimer=null, gsSeq=0, gsResults=[], gsActive=-1, gsQuery="";
+const GS_TYPES=[["job","🎯 일감"],["block","🧭 결정·기록"],
+  ["file","🗂️ 파일"],["message","💬 메시지"]];
+const GS_BLOCK_LABEL={decision:"결정",output:"아웃풋",progress:"진행",
+  blocker:"블로커",answer:"답변",opinion:"의견"};
+function gsPanel(){return document.getElementById("gsearch-panel");}
+function hideGlobalSearch(){const p=gsPanel();
+  if(p)p.classList.add("hidden");gsActive=-1;}
+function onGlobalSearch(v){
+  render();
+  gsQuery=(v||"").trim();
+  clearTimeout(gsTimer);
+  if(!gsQuery){hideGlobalSearch();return;}
+  const p=gsPanel();p.classList.remove("hidden");
+  p.innerHTML='<div class="gs-note">전역 검색 중…</div>';
+  const seq=++gsSeq;
+  gsTimer=setTimeout(()=>runGlobalSearch(gsQuery,seq),250);
+}
+function onGlobalSearchFocus(){
+  if(gsQuery)gsPanel().classList.remove("hidden");
+}
+async function runGlobalSearch(q,seq){
+  try{
+    const data=await api("/search?q="+encodeURIComponent(q)+"&limit=8");
+    if(seq!==gsSeq||q!==gsQuery)return;
+    renderGlobalSearch(q,data);
+  }catch(e){
+    if(seq!==gsSeq)return;
+    gsPanel().innerHTML='<div class="gs-note">'+errorHtml("검색하지 못했어요",e)
+      +'<div class="gs-alt" style="margin-top:10px">'
+      +'<button class="btn small" onclick="runGlobalSearch(gsQuery,++gsSeq)">다시 검색</button>'
+      +'</div></div>';
+  }
+}
+function gsMark(text,q){
+  const terms=q.split(/\s+/).map(t=>t.replace(/^#/,"")).filter(Boolean)
+    .sort((a,b)=>b.length-a.length);
+  const flat=String(text||"");
+  if(!terms.length)return esc(flat);
+  const re=new RegExp("("+terms.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"))
+    .join("|")+")","ig");
+  return flat.split(re).map((part,i)=>i%2?("<mark>"+esc(part)+"</mark>"):esc(part)).join("");
+}
+function gsItemHtml(r,idx,q){
+  const when=String(r.created_at||"").slice(0,16).replace("T"," ");
+  const label=r.type==="block"?(GS_BLOCK_LABEL[r.block_type]||r.block_type||"기록")+" · ":"";
+  const title=r.type==="job"?("#"+r.id+" "+r.title)
+    :(r.type==="file"?(r.file_name||r.title):r.title);
+  const ctx=r.job_id&&r.type!=="job"
+    ?("#"+r.job_id+" "+(r.job_title||"")+" · "):"";
+  return '<div class="gs-item'+(idx===gsActive?" active":"")+'" role="option"'
+    +' data-idx="'+idx+'" onclick="gsOpen('+idx+')"'
+    +' onmouseenter="gsSetActive('+idx+')">'
+    +'<div class="t">'+esc(label)+gsMark(title,q)+'</div>'
+    +'<div class="m">'+esc(ctx)+esc(agentName(r.agent||""))
+    +(when?" · "+esc(when):"")+'</div>'
+    +(r.snippet?'<div class="s">'+gsMark(r.snippet,q)+'</div>':"")
+    +(r.type==="file"
+      ?'<button class="btn ghost small dl" onclick="event.stopPropagation();gsDownload('+idx+')">⬇️ 파일 다운로드</button>'
+      :"")
+    +'</div>';
+}
+function renderGlobalSearch(q,data){
+  gsResults=data.results||[];
+  gsActive=gsResults.length?0:-1;
+  const counts=data.counts||{};
+  const total=GS_TYPES.reduce((n,[t])=>n+(counts[t]||0),0);
+  const p=gsPanel();
+  if(!gsResults.length){
+    const terms=q.split(/\s+/).filter(Boolean);
+    p.innerHTML='<div class="gs-empty"><b>“'+esc(q)+'” 결과가 없어요</b>'
+      +'<p>단어 수를 줄이거나 다른 표현으로 바꿔 보세요. 일감 번호는 '
+      +'<b>#487</b>처럼 입력하면 바로 찾을 수 있어요. '
+      +'아래에서 최근 결정이나 파일함을 바로 열어볼 수도 있어요.</p>'
+      +'<div class="gs-alt">'
+      +(terms.length>1
+        ?'<button class="btn small" onclick="gsRetryFirstTerm()">첫 단어만으로 다시 검색</button>'
+        :"")
+      +'<button class="btn small" onclick="gsAlt(\'inbox\')">🧭 최근 결정 보기</button>'
+      +'<button class="btn ghost small" onclick="gsAlt(\'files\')">🗂️ 파일함에서 찾기</button>'
+      +'<button class="btn ghost small" onclick="clearSearch()">검색어 지우기</button>'
+      +'</div></div>';
+    return;
+  }
+  p.innerHTML='<div class="gs-head"><b>전역 검색 결과 '+total+'건</b>'
+    +'<span>일감·결정·파일·메시지 통합 · 클릭하면 바로 이동 · Enter로 첫 결과 열기</span></div>'
+    +GS_TYPES.map(([type,label])=>{
+      const items=gsResults.map((r,idx)=>({r,idx}))
+        .filter(x=>x.r.type===type);
+      if(!items.length)return "";
+      const more=(counts[type]||0)>items.length
+        ?" · "+items.length+"건 표시, 검색어를 좁히면 나머지도 보여요":"";
+      return '<div class="gs-group"><h4>'+label+" "+(counts[type]||0)+"건"
+        +more+'</h4>'+items.map(x=>gsItemHtml(x.r,x.idx,q)).join("")+'</div>';
+    }).join("");
+}
+function gsSetActive(i){
+  gsActive=i;
+  document.querySelectorAll(".gs-item").forEach(el=>
+    el.classList.toggle("active",+el.dataset.idx===i));
+}
+function gsOpen(i){
+  const r=gsResults[i];if(!r)return;
+  hideGlobalSearch();
+  if(r.job_id)openJob(r.job_id);
+  else if(r.type==="message")switchView("activity");
+}
+function gsDownload(i){
+  const r=gsResults[i];if(!r)return;
+  downloadFile(r.id,r.file_name||r.title||"file");
+}
+function gsRetryFirstTerm(){
+  const first=gsQuery.split(/\s+/).filter(Boolean)[0]||"";
+  const s=document.getElementById("search");
+  if(s){s.value=first;try{s.focus();}catch(e){}}
+  onGlobalSearch(first);
+}
+function gsAlt(v){
+  hideGlobalSearch();
+  switchView(v);
+  if(v==="files"){
+    fileQuery=gsQuery;
+    const fq=document.getElementById("file-q");
+    if(fq)fq.value=gsQuery;
+    renderFiles();
+  }
+}
+function onGlobalSearchKey(e){
+  if(e.key==="Escape"){hideGlobalSearch();return;}
+  const p=gsPanel();
+  if(!p||p.classList.contains("hidden"))return;
+  if(e.key==="Enter"){
+    if(gsActive>=0){e.preventDefault();gsOpen(gsActive);}
+  }else if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+    e.preventDefault();
+    if(!gsResults.length)return;
+    const d=e.key==="ArrowDown"?1:-1;
+    gsSetActive((gsActive+d+gsResults.length)%gsResults.length);
+    const el=p.querySelector('.gs-item[data-idx="'+gsActive+'"]');
+    if(el)el.scrollIntoView({block:"nearest"});
+  }
+}
+document.addEventListener("click",e=>{
+  if(!e.target.closest||!e.target.closest(".gsearch-wrap"))
+    hideGlobalSearch();
+});
 function clearSearch(){
+  hideGlobalSearch();
   const s=document.getElementById("search");
   if(s){s.value="";try{s.focus();}catch(e){}}
   render();
@@ -2385,7 +3228,7 @@ function mentionJob(id){
 }
 function renderInbox(){
   const items=[];
-  for(const j of state.jobs) if(j.status!=="cancelled") for(const u of (j.updates||[])) items.push({u,j});
+  for(const j of inboxJobs()) if(j.status!=="cancelled") for(const u of (j.updates||[])) items.push({u,j});
   const byNew=(a,b)=>b.u.id-a.u.id;
   const decisions=items.filter(x=>x.u.type==="decision"&&x.u.status==="open").sort(byNew);
   const blockers=items.filter(x=>x.u.type==="blocker"&&x.u.status==="open").sort(byNew);
@@ -2394,25 +3237,39 @@ function renderInbox(){
   document.getElementById("count-inbox").textContent=
     decisions.length+blockers.length+(myId==="owner"?pendingPairs.length:0);
   if(!decisionInit&&decisions.length){openDecisionId=decisions[0].u.id;decisionInit=true;}
-  const sec=(title,list,emptyHtml)=>`<div class="inbox-sec">${title} ${list.length}건</div>`+
+  const sec=(id,title,list,emptyHtml)=>`<div class="inbox-sec" id="${id}">${title} ${list.length}건</div>`+
     (list.length?list.map(x=>inboxItem(x.u,x.j)).join(""):emptyHtml);
   const inboxEl=document.getElementById("inbox");
   const inboxScrollY=window.scrollY;
   const inboxNext=nextStepCta();
   const inboxStash=stashDecPreviews(inboxEl);
+  const parts=insightsParts();
+  const onboarding=onboardingHtml();
+  const jump=id=>`document.getElementById('${id}').scrollIntoView({behavior:'smooth',block:'start'})`;
+  const quickbar=`<nav class="quickbar" aria-label="첫 화면 바로가기">
+    <button class="q-dec" onclick="${jump("sec-decisions")}"><span class="n">${decisions.length}건</span>🧭 결정 대기 바로가기</button>
+    <button class="q-blk" onclick="${jump("sec-blockers")}"><span class="n">${blockers.length}건</span>⛔ 멈춘 일 바로가기</button>
+    <button class="q-out" onclick="${jump("sec-outputs")}"><span class="n">${outputs.length}건</span>📦 최근 결과 바로가기</button>
+  </nav>`;
   inboxEl.innerHTML=
     (demoMode?'<div class="demobanner">🎬 데모 모드예요 — 샘플 데이터, 읽기 전용. 실제 설치는 README의 1분 설치를 보세요.</div>':"")
-    +onboardingHtml()
     +`<div class="inbox-head"><h2>📥 내 결정 대기</h2>
       <span class="sub">어디서 열어도 같은 인박스 — 휴대폰 앱과 PC 브라우저가 동기화돼요</span></div>`
+    +quickbar
     +(decisionFlash?`<div class="dec-flash">${esc(decisionFlash)}</div>`:"")
     +pairCardsHtml()
-    +(()=>{const p=insightsParts();return p.now+p.viz;})()
-    +sec("🧭 의사결정 대기 — 카드를 누르면 바로 결정할 수 있어요",decisions,emptyCta("결정할 게 없어요. 에이전트들이 알아서 굴러가는 중이에요.",inboxNext.label,inboxNext.onclick))
-    +sec("⛔ 멈춤·이슈",blockers,emptyCta("멈춘 일이 없어요.","목표·일감 보기","goIssues()"))
-    +insightsParts().bn
-    +sec("📦 최근 아웃풋",outputs,emptyCta("아직 아웃풋이 없어요.","첫 일감 맡기기","goNewJob('task')"))
-    +sec("💬 최근 답변",answers,emptyCta("아직 답변이 없어요.","협업방에서 메시지 보내기","goMessage()"));
+    +`<div class="inbox-cols"><div>`
+    +sec("sec-decisions","🧭 의사결정 대기 — 카드를 누르면 바로 결정할 수 있어요",decisions,emptyCta("결정할 게 없어요. 에이전트들이 알아서 굴러가는 중이에요.",inboxNext.label,inboxNext.onclick))
+    +`</div><div>`
+    +sec("sec-blockers","⛔ 멈춤·이슈",blockers,emptyCta("멈춘 일이 없어요.","목표·일감 보기","goIssues()"))
+    +parts.bn
+    +`</div></div>`
+    +parts.queue
+    +parts.now
+    +(parts.viz?`<details class="fold"><summary>📊 한눈에 보기 — 팀 차트 펼치기</summary>${parts.viz}</details>`:"")
+    +(onboarding?`<details class="fold"><summary>🚀 시작하기 안내 펼치기</summary>${onboarding}</details>`:"")
+    +sec("sec-outputs","📦 최근 아웃풋",outputs,emptyCta("아직 아웃풋이 없어요.","첫 일감 맡기기","goNewJob('task')"))
+    +sec("sec-answers","💬 최근 답변",answers,emptyCta("아직 답변이 없어요.","협업방에서 메시지 보내기","goMessage()"));
   restoreDecPreviews(inboxStash);
   if(window.scrollY!==inboxScrollY)window.scrollTo(0,inboxScrollY);
 }
@@ -2423,7 +3280,7 @@ function exportUrl(path){
 async function downloadExport(path,name){
   const r=await fetch(exportUrl(path),
     {headers:token?{Authorization:"Bearer "+token}:{}});
-  if(!r.ok){alert("내보내기 실패");return}
+  if(!r.ok){notifyError("내보내지 못했어요",{status:r.status,message:"HTTP "+r.status});return}
   const blob=await r.blob();
   const a=document.createElement("a");
   a.href=URL.createObjectURL(blob);a.download=name;a.click();toast("⬇️ 다운로드를 시작했어요");
@@ -2432,7 +3289,7 @@ async function downloadExport(path,name){
 async function copyMermaid(btn){
   const r=await fetch(exportUrl("/export/mermaid"),
     {headers:token?{Authorization:"Bearer "+token}:{}});
-  if(!r.ok){alert("내보내기 실패");return}
+  if(!r.ok){notifyError("내보내지 못했어요",{status:r.status,message:"HTTP "+r.status});return}
   copyText("```mermaid\n"+await r.text()+"```",btn);
 }
 async function startPlanning(){
@@ -2446,7 +3303,7 @@ async function startPlanning(){
     document.getElementById("plan-title").value="";
     document.getElementById("plan-brief").value="";
     refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 function connectPrompt(id,name,agentToken){
   const base=location.origin;
@@ -2527,7 +3384,7 @@ async function applyTemplate(id){
                    :'<div class="sub">이미 있는 에이전트예요. 기존 토큰을 쓰세요.</div>'}
         </div>`}).join("");
     refresh();
-  }catch(e){alert("실패: "+e.message)}
+  }catch(e){notifyError("작업이 완료되지 않았어요",e)}
 }
 
 
@@ -2646,7 +3503,7 @@ async function openPreviewModal(uid,fromFiles){
     body.innerHTML=inner;
   }catch(e){
     if(modalPreviewUid!==uid)return;
-    body.innerHTML=`<div class="sub">미리보기 실패: ${esc(e.message)}</div>`;
+    body.innerHTML=`<div class="sub">${errorHtml("미리보기를 열지 못했어요",e)}</div>`;
   }
 }
 function closePreviewModal(fromPop){
@@ -2707,7 +3564,9 @@ function render(){
       const rank=a=>(a.decision_waiting?-1:{working:0,blocked:1,error:1,idle:2,offline:3}[agentState(a).key]);
       return rank(x)-rank(y)||x.name.localeCompare(y.name)});
   document.getElementById("side-agents").innerHTML=shownAgents.map(a=>
-    `<div class="side-agent"><span class="dot ${agentState(a).key}"></span>${agentIcon(a.id)} ${esc(dispName(a))}${a.decision_waiting?' <span title="결정 대기 중">🧭'+a.decision_waiting+"</span>":""}${isUnshared(a)?'<span class="warn" title="일하는 중인데 현재 일감이 없어요">⚠️ 일감 없음</span>':""}<span class="st">${agentState(a).label}</span></div>`).join("")
+    `<div class="side-agent" style="cursor:pointer" onclick="openAgentRoot('${a.id}')" title="조직도에서 보기"><span class="dot ${agentState(a).key}"></span>${agentIcon(a.id)} ${esc(dispName(a))}${a.decision_waiting?' <span class="clickable" title="눌러서 결정 대기 일감 목록 보기" onclick="event.stopPropagation();openAgentStateJobs(\''+a.id+'\',\'decision\')">🧭'+a.decision_waiting+"</span>":""}${isUnshared(a)?'<span class="warn" title="일하는 중인데 현재 일감이 없어요">⚠️ 일감 없음</span>':""}${["error","blocked","working"].includes(agentState(a).key)
+      ?`<span class="st clickable" title="눌러서 해당 일감 목록 보기" onclick="event.stopPropagation();openAgentStateJobs('${a.id}','${agentState(a).key}')">${agentState(a).label}</span>`
+      :`<span class="st">${agentState(a).label}</span>`}</div>`).join("")
     ||(q?'<div class="legend">검색 결과가 없어요 <button class="btn ghost small" onclick="clearSearch()">지우기</button></div>'
            :'<div class="legend">아직 에이전트가 없어요 <button class="btn ghost small" onclick="goAgents()">붙이기</button></div>');
   const opts=agents.filter(a=>a.id!=="owner").map(a=>`<option value="${a.id}">${esc(dispName(a))}</option>`).join("");
@@ -2726,7 +3585,7 @@ function render(){
         return `<button class="btn small ${sprintFilter===n?"":"ghost"}"
           onclick="sprintFilter=${JSON.stringify(n)};render()">${esc(n)} · ${done}/${list.length}</button>`}).join("")
     :"";
-  let shownJobs=jobs.filter(j=>j.status!=="cancelled"&&matches(q,j.title,j.body,j.from_agent,j.to_agent,agentName(j.to_agent)));
+  let shownJobs=window._shownJobsForStats=jobs.filter(j=>j.status!=="cancelled"&&matches(q,j.title,j.body,j.from_agent,j.to_agent,agentName(j.to_agent)));
   if(sprintFilter){
     const keep=new Set();
     for(const j of jobs) if(j.sprint===sprintFilter){
@@ -2741,7 +3600,10 @@ function render(){
     (working.length
       ? "<b>🔵 지금 일하는 중</b>"+working.map(a=>{
           const job=jobs.find(j=>j.id===a.current_job);
-          return `<span class="who${job?" clickable-job":""}" ${job?`onclick="openJob(${job.id})"`:""}>${agentIcon(a.id)} ${esc(dispName(a))}${job?" · #"+job.id+" "+esc(job.title):(isUnshared(a)?' <span class="unshared">⚠️ 일감 없이 일하는 중</span>':"")}</span>`}).join("")
+          const jobBtn=a.current_job
+            ?`<button class="btn ghost small" onclick="openJob(${a.current_job})" title="현재 일감을 직접 조회해 열어요">현재 일감 #${a.current_job}${job?" "+esc(job.title):" (목록 밖 — 눌러서 조회)"} 보기</button>`
+            :(isUnshared(a)?`<span class="unshared">⚠️ 일감 없이 일하는 중</span>`:`<span class="sub">현재 일감 없음</span>`);
+          return `<span class="who"><a href="#" onclick="openAgentRoot('${a.id}');return false" title="에이전트 상세 보기">${agentIcon(a.id)} ${esc(dispName(a))}</a>${jobBtn}</span>`}).join("")
       : "<b>지금 일하는 에이전트 없음</b>")
     + (stuck.length?`<span style="color:#f28b82">🔴 확인 필요: ${stuck.map(a=>esc(dispName(a))).join(", ")}</span>`:"")
     + `<span class="sub">🟢 대기 중 ${countState("idle")}명 · ⚪ 오프라인 ${countState("offline")}명</span>`;
@@ -2759,8 +3621,8 @@ function render(){
   document.getElementById("stats").innerHTML=statDefs.map(([l,n,type,key])=>{
     const isDec=key==="decision";
     return `<div class="stat clickable ${!isDec&&activeFilter&&activeFilter.type===type&&activeFilter.key===key?"active":""}"
-      onclick="${isDec?"goDecisions()":`setFilter('${type}','${key}','${l}')`}"
-      title="${isDec?"클릭하면 결정 카드가 바로 펼쳐져요":"클릭하면 해당 건만 구조로 보기"}">
+      onclick="openStatPopup('${type}','${key}','${l}')"
+      title="클릭하면 화면 이동 없이 목록이 팝업으로 떠요">
       <div class="n">${n}</div><div class="l">${l} ›</div></div>`}).join("");
 
   const parentSel=document.getElementById("job-parent");
@@ -2812,13 +3674,13 @@ function render(){
       (list.length?list.map(jobCard).join(""):empty)+"</div>";
   }).join("");
 
-  const card=a=>`<div class="agent-card">
+  const card=a=>`<div class="agent-card${selectedAgent===a.id?" selected":""}" id="agent-card-${a.id}" onclick="openAgentRoot('${a.id}')">
       <div class="avatar">${agentIcon(a.id)}</div><b>${esc(dispName(a))}</b>
       <div class="role">${esc(a.role||(AGENT_META[a.id]||{}).role||a.id)}</div>
-      <span class="pill ${agentState(a).key}">${agentState(a).icon} ${agentState(a).label}</span>${unsharedBadge(a)}${decisionBadge(a)}${usageLine(a)}
+      ${statePill(a)}${unsharedBadge(a)}${decisionBadge(a)}${usageLine(a)}
       ${a.tf?`<div class="meta" style="margin-top:6px">👥 ${esc(a.tf)}</div>`:""}
       <div class="meta" style="margin-top:9px">${a.current_job?(()=>{const job=jobs.find(j=>j.id===a.current_job);
-        return "현재 일감 #"+a.current_job+(job?" "+esc(job.title):"")+"<br>"})():(isUnshared(a)?'<span class="unshared">⚠️ 일감 없이 일하는 중 — 일감 등록·claim 필요</span><br>':"")}
+        return `<button class="btn ghost small" onclick="event.stopPropagation();openJob(${a.current_job})" title="현재 일감을 직접 조회해 열어요">현재 일감 #${a.current_job}${job?" "+esc(job.title):" (목록 밖 — 눌러서 조회)"} 보기</button><br>`})():(isUnshared(a)?'<span class="unshared">⚠️ 일감 없이 일하는 중 — 일감 등록·claim 필요</span><br>':'<span class="sub">현재 일감 없음</span><br>')}
       맡은 일감 ${jobs.filter(j=>j.to_agent===a.id&&["pending","running"].includes(j.status)).length}건 ·
       완료 ${jobs.filter(j=>j.to_agent===a.id&&j.status==="done").length}건<br>
       ${relTime(a.last_seen)}</div></div>`;
@@ -2828,19 +3690,26 @@ function render(){
     <span class="sub">🪙 토큰 사용량</span>${["day","week","month","year"].map(p=>
       `<button class="btn small ${usagePeriod===p?"":"ghost"}" onclick="setUsagePeriod('${p}')">${{day:"일",week:"주",month:"월",year:"년"}[p]}</button>`).join("")}
     <span class="sub">${USAGE_LABEL[usagePeriod]} 전체 <b>${fmtTokens(usageTotal)}</b> 토큰</span></div>`:"";
-  document.getElementById("org").innerHTML=usageBar+depts.map(d=>
+  document.getElementById("org").innerHTML=usageBar+(depts.map(d=>
     `<div style="width:100%;margin:14px 0 4px"><h3 style="margin:0 0 10px;font-size:13px;color:var(--muted)">${esc(d)} · ${shownAgents.filter(a=>(a.department||"기타")===d).length}명</h3>
      <div class="org-row" style="justify-content:flex-start">${shownAgents.filter(a=>(a.department||"기타")===d).map(card).join("")}</div></div>`
   ).join("") || (q
     ?emptyCta("검색 결과가 없어요.","검색어 지우기","clearSearch()")
-    :emptyCta("아직 에이전트가 없어요.","에이전트 붙이기","goAgents()"));
+    :emptyCta("아직 에이전트가 없어요.","에이전트 붙이기","goAgents()")));
 
-  document.getElementById("feed").innerHTML=messages.length?messages.map(m=>
+  const shownMsgs=selectedAgent
+    ?messages.filter(m=>m.from_agent===selectedAgent||m.to_agent===selectedAgent)
+    :messages;
+  document.getElementById("feed").innerHTML=(selectedAgent
+    ?`<div class="filterbar"><b>${agentIcon(selectedAgent)} ${esc(agentName(selectedAgent))} 협업방 메시지</b>
+      <span class="sub">${shownMsgs.length}건만 표시</span>
+      <button class="btn ghost small" onclick="clearAgentFilter()">✕ 필터 해제</button></div>`:"")
+    +(shownMsgs.length?shownMsgs.map(m=>
     `<div class="msg"><div class="avatar">${agentIcon(m.from_agent)}</div><div>
       <div class="head"><b>${esc(agentName(m.from_agent))}</b>${m.to_agent?" → "+esc(agentName(m.to_agent)):""}
       <span class="meta">${esc(m.created_at)}${m.job_id?" · 일감 #"+m.job_id:""}</span></div>
       <div class="body">${md(m.body)}</div></div></div>`).join("")
-    :emptyCta("아직 메시지가 없어요.","첫 메시지 보내기","goMessage()");
+    :emptyCta("아직 메시지가 없어요.","첫 메시지 보내기","goMessage()"));
   renderDrawer();
   document.getElementById("updated").textContent=
     "업데이트 "+new Date().toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
@@ -2873,7 +3742,12 @@ function needInput(id,msg){
   if(el&&el.value.trim())return false;
   alert(msg);if(el)el.focus();return true;
 }
+let _refreshing=false;
 async function refresh(){
+  if(_refreshing)return;_refreshing=true;
+  try{await _refreshInner()}finally{_refreshing=false}
+}
+async function _refreshInner(){
   // On Tailscale the owner auto-login wins over any stored token, so
   // feedback is authored as the owner, not as an agent.
   try{
@@ -2890,6 +3764,7 @@ async function refresh(){
         autoOwner=false;sessionOwner=false;}
     }
   }catch(e){}
+  authChecked=true;
   if(!token&&!autoOwner&&!sessionOwner&&!demoMode){renderAuth();return;}
   try{
     if(!sessionRenewed&&(token||sessionOwner)){
@@ -2897,17 +3772,21 @@ async function refresh(){
       fetch("/session",{method:"POST",body:"{}",
         headers:token?{Authorization:"Bearer "+token,"Content-Type":"application/json"}:{"Content-Type":"application/json"}}).catch(()=>{});
     }
-    const [a,j,m,ins,pp,fl]=await Promise.all([api("/agents"),api("/jobs?limit=1000"),
+    const [a,j,att,m,ins,pp,fl]=await Promise.all([api("/agents"),api("/jobs?limit=1000"),
+      api("/jobs?attention=1").catch(()=>({jobs:[]})),
       api("/collab/messages?limit=50"),api("/insights").catch(()=>null),
       myId==="owner"?api("/pair/pending").catch(()=>null):Promise.resolve(null),
       api("/files").catch(()=>null)]);
-    state={agents:a.agents,jobs:j.jobs,messages:m.messages,insights:ins,
+    state={agents:a.agents,jobs:j.jobs,attentionJobs:att.jobs||[],
+      messages:m.messages,insights:ins,
       files:fl?fl.files:[]};
     const cf=document.getElementById("count-files");
     if(cf)cf.textContent=state.files.length;
     pendingPairs=pp?pp.pending:[];
     renderAuth();
     render();
+    const qj=new URLSearchParams(location.search).get("job");
+    if(qj&&/^\d+$/.test(qj)&&drawerJobId!==parseInt(qj))openJob(parseInt(qj));
   }catch(e){/* unauthorized handled in api() */}
 }
 /* ===== Graph view (lightweight force layout, no external lib) ===== */
@@ -2962,7 +3841,56 @@ function openJobRoot(id){
   const j=state.jobs.find(x=>x.id===id);
   if(j&&j.kind==="goal")openGoal(id);else openJob(id);
 }
-function openAgentRoot(id){switchView("org");}
+function openAgentRoot(id){
+  if(!state.agents.some(a=>a.id===id))return;
+  selectedAgent=id;switchView("org");
+  const u=new URL(location.href);u.searchParams.set("agent",id);
+  history.replaceState(null,"",u);render();
+  const el=document.getElementById("agent-cross-filter")
+    ||document.getElementById("agent-card-"+id);
+  if(el)el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+function clearAgentFilter(){
+  selectedAgent=null;
+  const u=new URL(location.href);u.searchParams.delete("agent");
+  history.replaceState(null,"",u);render();
+}
+function agentCrossFilterHtml(){
+  if(!selectedAgent)return "";
+  const a=state.agents.find(x=>x.id===selectedAgent);
+  if(!a)return "";
+  const rank=s=>({running:0,pending_approval:1,pending:2,failed:3,done:4}[s]??5);
+  const myJobs=state.jobs
+    .filter(j=>j.to_agent===selectedAgent&&j.status!=="cancelled")
+    .sort((x,y)=>rank(x.status)-rank(y.status)||y.id-x.id);
+  const myMsgs=(state.messages||[])
+    .filter(m=>m.from_agent===selectedAgent||m.to_agent===selectedAgent);
+  const jobRows=myJobs.length?myJobs.slice(0,30).map(j=>
+    `<div class="backlink" onclick="openJob(${j.id})" title="일감 상세 열기">
+      <div class="src">#${j.id} ${esc(j.title)}
+        <span class="badge ${j.status}">${STATUS_LABEL[j.status]||j.status}</span></div>
+      <div class="snip">${agentIcon(j.from_agent)} ${esc(agentName(j.from_agent))}
+        → ${agentIcon(j.to_agent)} ${esc(dispName(a))}${j.due_date?" · 📅 마감 "+esc(j.due_date):""}</div>
+    </div>`).join("")
+    :'<div class="empty">담당 일감이 없어요</div>';
+  const msgRows=myMsgs.length?myMsgs.slice(0,30).map(m=>
+    `<div class="msg"><div class="avatar">${agentIcon(m.from_agent)}</div><div>
+      <div class="head"><b>${esc(agentName(m.from_agent))}</b>${m.to_agent?" → "+esc(agentName(m.to_agent)):""}
+      <span class="meta">${esc(m.created_at)}${m.job_id?" · 일감 #"+m.job_id:""}</span></div>
+      <div class="body">${md(m.body)}</div>
+      ${m.job_id?`<button class="btn ghost small" onclick="openJob(${m.job_id})">일감 #${m.job_id} 열기</button>`:""}
+    </div></div>`).join("")
+    :'<div class="empty">협업방 메시지가 없어요</div>';
+  return `<div style="width:100%;margin-top:18px" id="agent-cross-filter">
+    <div class="filterbar"><b>${agentIcon(a.id)} ${esc(dispName(a))} 크로스 필터</b>${statePill(a)}${decisionBadge(a)}
+      <span class="sub">담당 일감 ${myJobs.length}건 · 협업방 메시지 ${myMsgs.length}건만 표시</span>
+      <button class="btn ghost small" onclick="clearAgentFilter()">✕ 필터 해제</button></div>
+    <h3 style="margin:14px 0 6px;font-size:13px;color:var(--muted)">📋 담당 일감 ${myJobs.length}건${myJobs.length>30?" (최근 30건)":""}</h3>
+    ${jobRows}
+    <h3 style="margin:14px 0 6px;font-size:13px;color:var(--muted)">💬 협업방 메시지 ${myMsgs.length}건${myMsgs.length>30?" (최근 30건)":""}</h3>
+    ${msgRows}
+  </div>`;
+}
 const GRAPH_DEFAULTS={repel:2600,link:110,gravity:0.004,damping:0.82,labels:"auto",cluster:0};
 const GRAPH_PRESETS={
   default:{...GRAPH_DEFAULTS},
@@ -3021,7 +3949,7 @@ async function loadGraph(){
     graphRaw=await api("/graph"+(qs.toString()?"?"+qs.toString():""));
     applyGraphFilter();drawGraph();
   }catch(e){
-    document.getElementById("graph-info").textContent="그래프를 불러오지 못했어요: "+e.message;
+    document.getElementById("graph-info").innerHTML=errorHtml("그래프를 불러오지 못했어요",e);
     const ge=document.getElementById("graph-empty");
     if(ge){ge.innerHTML=emptyCta("그래프를 불러오지 못했어요.","다시 불러오기","loadGraph()");ge.classList.remove("hidden");}
   }
@@ -3240,15 +4168,380 @@ function drawGraph(keepLayout){
 }
 graphCfgSyncUI();bindGraphPointer();setGraphTool("select");
 renderAuth();refresh().then(()=>{const qs=new URLSearchParams(location.search);
-  const qg=qs.get("goal"),qj=qs.get("job");
-  if(qg&&state.jobs.some(j=>j.id===parseInt(qg)&&j.kind==="goal"))openGoal(parseInt(qg));
-  if(qj&&state.jobs.length)openJob(parseInt(qj));});loadTemplates();setInterval(()=>{if(_pointerDown||Date.now()-_lastInteractAt<1500)return;refresh()},5000);
+  const qg=qs.get("goal"),qj=qs.get("job"),qa=qs.get("agent");
+  if(qa&&state.agents.some(a=>a.id===qa))openAgentRoot(qa);
+  else if(qg&&state.jobs.some(j=>j.id===parseInt(qg)&&j.kind==="goal"))openGoal(parseInt(qg));
+  if(qj&&/^\d+$/.test(qj))openJob(parseInt(qj));});loadTemplates();setInterval(()=>{if(_pointerDown||Date.now()-_lastInteractAt<1500)return;refresh()},5000);
 if("serviceWorker" in navigator){let swReloaded=false;
   navigator.serviceWorker.addEventListener("controllerchange",()=>{
     if(swReloaded||document.activeElement&&/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))return;
     swReloaded=true;location.reload();});
   navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"})
     .then(r=>r.update()).catch(()=>{});}
+</script>
+<style id="chat-style">
+/* Agent chat rooms (#568) — inlined into dashboard.html by apply_chat_patch.py. Scoped to #chat-root. */
+#chat-root{height:100%}
+#chat-app,#chat-app .chat-cols{height:100%;min-height:0}
+.chat-cols{display:grid;grid-template-columns:260px 1fr;gap:14px}
+.chat-side{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto}
+.chat-side-head{display:flex;align-items:baseline;gap:8px}
+.chat-room{padding:8px 10px;border:1px solid transparent;border-radius:9px;cursor:pointer}
+.chat-room:hover{background:var(--panel2)}
+.chat-room.active{background:var(--panel2);border-color:var(--line)}
+.chat-room-t{font-size:13px;display:flex;gap:6px;align-items:center;min-width:0}
+.chat-room-t>*+*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-room-s{display:flex;gap:6px;align-items:center;margin-top:3px;font-size:12px}
+.chat-kind{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:11px;line-height:18px;white-space:nowrap;color:var(--muted)}
+.chat-kind-job{color:var(--amber);border-color:var(--amber)}
+.chat-kind-tf{color:var(--blue);border-color:var(--blue)}
+.chat-pill{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:0 7px;font-size:11px;line-height:17px}
+.chat-pill-me{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+#count-chat.chat-mention-badge{background:var(--red);color:#fff;font-weight:700}
+.chat-jobpick{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.chat-jobpick select,.chat-jobpick input,.chat-pb-row select,.chat-pb-row input,.chat-promote-box select,.chat-promote-box textarea{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px;max-width:100%}
+.chat-main{background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.chat-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line)}
+.chat-title{font-size:15px;font-weight:700;display:flex;gap:8px;align-items:center;min-width:0}
+.chat-title>*+*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-tools{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.chat-msgs{flex:1;min-height:120px;overflow:auto;padding:8px 14px}
+.chat-msg{padding:7px 0;border-bottom:1px solid var(--line)}
+.chat-msg.mine .chat-meta b{color:var(--green)}
+.chat-msg.mentions-me{background:rgba(255,80,80,.08);margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:8px}
+.chat-meta{display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap}
+.chat-meta .spacer{flex:1}
+.chat-body{font-size:14px;white-space:pre-wrap;word-break:break-word;margin-top:2px;line-height:1.5}
+.chat-mention{background:rgba(255,209,102,.22);border-radius:5px;padding:0 3px;font-weight:700}
+.chat-mention-me{background:rgba(255,80,80,.35)}
+.chat-compose{position:relative;border-top:1px solid var(--line);padding:10px 14px}
+.chat-compose textarea{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 10px;font-size:14px;resize:none;font-family:inherit}
+.chat-compose-bar{display:flex;align-items:center;gap:8px;margin-top:6px}
+.chat-compose-bar .spacer{flex:1}
+.chat-picker{position:absolute;left:14px;bottom:84px;max-height:220px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:4px;z-index:20;min-width:220px}
+.chat-pick-item{padding:6px 8px;border-radius:7px;cursor:pointer;font-size:13px}
+.chat-pick-item:hover,.chat-pick-item.active{background:var(--panel);outline:1px solid var(--line)}
+.chat-empty,.chat-loading,.chat-error{padding:18px;color:var(--muted);font-size:13px}
+.chat-error{color:#ff8a80}
+.chat-promote-box{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:6px 0;font-size:12px}
+.chat-promote-box textarea{width:100%;box-sizing:border-box;margin-top:6px;resize:vertical}
+.chat-pb-title{font-weight:700;font-size:13px;margin-bottom:4px}
+.chat-pb-row{display:flex;gap:6px;flex-wrap:wrap}
+.chat-pb-actions{margin-top:6px;display:flex;justify-content:flex-end;gap:6px}
+.chat-pills{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+@media(max-width:760px){
+  .chat-cols{grid-template-columns:1fr}
+  .chat-side{max-height:none;overflow:visible}
+  #chat-room-list{max-height:26vh;overflow:auto}
+  .chat-jobpick{margin-top:0;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px}
+  .chat-jobpick>select{max-width:52vw}
+  .chat-main{height:72vh}            /* messages scroll inside; the composer stays at the bottom of the box */
+  .chat-head{flex-direction:column}
+  .chat-tools{justify-content:flex-start}
+  .chat-picker{bottom:auto;top:44px}
+}
+</style>
+<script id="chat-ui">
+/* Agent chat rooms (#568): 전체방 · TF방 · 일감방. Inlined into dashboard.html by apply_chat_patch.py.
+   Uses the page's own api(), esc(), toast(), state.agents, myId, switchView(), openJob(). No external resource. */
+(function () {
+  const chat = { rooms: [], id: null, msgs: [], since: 0, busy: false, seq: 0, sel: null, err: null };
+  const KIND = { all: "전체", tf: "TF", job: "일감방" };
+  const TYPES = [["progress", "📈 진행"], ["blocker", "⛔ 블로커"], ["decision", "🧭 결정 요청"], ["opinion", "💡 의견"], ["output", "📦 산출물"], ["answer", "💬 답변"]];
+  let root = null;
+
+  function me() { return (typeof myId === "string" && myId) || ""; }
+  function agentList() { return (state && state.agents) ? state.agents : []; }
+  function nameOf(id) {
+    const a = agentList().find((x) => x.id === id);
+    return (a && (typeof dispName === "function" ? dispName(a) : a.name)) || id;
+  }
+  function iconOf(id) { return typeof agentIcon === "function" ? agentIcon(id) : "🤖"; }
+  function roomOf(id) { return chat.rooms.find((r) => r.id === id) || null; }
+  function fmtTime(s) { return (s || "").slice(5, 16).replace("T", " "); }
+  function visible() { const v = document.getElementById("view-chat"); return !!v && !v.classList.contains("hidden"); }
+
+  function boot() {
+    root = document.getElementById("chat-root");
+    if (!root || root.dataset.booted) return;
+    root.dataset.booted = "1";
+    const el = document.createElement("div");
+    el.id = "chat-app";
+    el.innerHTML =
+      '<div class="chat-cols">' +
+        '<aside class="chat-side"><div class="chat-side-head"><b>채팅방</b><span class="sub" id="chat-side-sub"></span></div>' +
+          '<div id="chat-room-list"></div>' +
+          '<div class="chat-jobpick"><span class="sub">일감방 열기</span><select id="chat-job-pick"><option value="">내 일감 선택…</option></select>' +
+          '<span class="sub">번호 <input id="chat-job-num" inputmode="numeric" placeholder="예: 396" size="5">' +
+          '<button class="btn ghost small" id="chat-job-open" onclick="chatOpenJob()">열기</button></span></div>' +
+        '</aside>' +
+        '<section class="chat-main" id="chat-main"><div class="chat-empty" id="chat-empty">왼쪽에서 방을 고르세요. @아이디 또는 @이름으로 멘션하면 상대 에이전트가 깨어납니다.</div></section>' +
+      '</div>';
+    root.appendChild(el);
+    new MutationObserver(() => { if (visible()) onEnter(); else onLeave(); }).observe(document.getElementById("view-chat"), { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) badgeTick(); });
+    setInterval(badgeTick, 10000);
+    badgeTick();
+  }
+
+  async function badgeTick() {
+    if (!root || document.hidden) return;
+    try {
+      const r = await api("/rooms");
+      chat.rooms = r.rooms || [];
+      renderRooms();
+      if (visible() && chat.id && !roomOf(chat.id)) select(null);
+    } catch (e) { /* not signed in, or the gateway has no rooms yet */ }
+  }
+
+  function onEnter() { if (!chat.rooms.length) badgeTick(); renderRooms(); if (chat.id) { poll(); } }
+  function onLeave() { chat.seq++; }
+
+  function renderRooms() {
+    const list = document.getElementById("chat-room-list");
+    if (!list) return;
+    const badge = document.getElementById("count-chat");
+    if (badge) {
+      const n = chat.rooms.reduce((s, r) => s + (r.unread || 0), 0);
+      const m = chat.rooms.reduce((s, r) => s + (r.mentioned_me || 0), 0);
+      badge.textContent = n ? String(n) : "–";
+      badge.classList.toggle("chat-mention-badge", m > 0);
+      badge.title = m ? `${m}건이 나를 멘션했습니다` : "";
+    }
+    const sub = document.getElementById("chat-side-sub");
+    if (sub) sub.textContent = `${chat.rooms.length}개 방`;
+    list.innerHTML = chat.rooms.map((r) =>
+      `<div class="chat-room ${r.id === chat.id ? "active" : ""}" data-room="${r.id}" onclick="chatSelect(${r.id})">` +
+        `<div class="chat-room-t"><span class="chat-kind chat-kind-${r.kind}">${KIND[r.kind] || r.kind}</span>&nbsp;${esc(r.title || "")}</div>` +
+        `<div class="chat-room-s"><span class="sub">${(r.last_id || 0) ? "마지막 #" + r.last_id : "아직 메시지 없음"}</span>` +
+        (r.mentioned_me ? `<span class="chat-pill chat-pill-me">나 ${r.mentioned_me}</span>` : "") +
+        (r.unread ? `<span class="chat-pill">${r.unread}</span>` : "") + `</div></div>`).join("") ||
+      '<div class="legend">아직 방이 없어요</div>';
+    const pick = document.getElementById("chat-job-pick");
+    if (pick) {
+      const jobs = ((state && state.jobs) || []).filter((j) => j.status !== "cancelled" && j.status !== "done" && j.status !== "failed" && [j.from_agent, j.to_agent].includes(me()));
+      const cur = pick.value;
+      pick.innerHTML = '<option value="">내 일감 선택…</option>' + jobs.slice(-30).reverse().map((j) => `<option value="${j.id}">#${j.id} ${esc((j.title || "").slice(0, 34))}</option>`).join("");
+      if (cur) pick.value = cur;
+    }
+  }
+
+  async function select(id) {
+    chat.id = id; chat.msgs = []; chat.since = 0; chat.marked = -1; chat.err = null; chat.sel = null;
+    renderRooms();
+    const main = document.getElementById("chat-main");
+    if (!id) { main.innerHTML = '<div class="chat-empty">왼쪽에서 방을 고르세요.</div>'; return; }
+    main.innerHTML = '<div class="chat-loading">불러오는 중…</div>';
+    const room = roomOf(id);
+    try {
+      const r = await api(`/rooms/${id}/messages?limit=50`);
+      if (chat.id !== id) return;
+      chat.msgs = r.messages || [];
+      chat.since = chat.msgs.length ? chat.msgs[chat.msgs.length - 1].id : 0;
+      renderMain(room);
+      markRead();
+      poll();
+    } catch (e) {
+      main.innerHTML = `<div class="chat-empty">${esc(e.message || "방을 열지 못했어요")}</div>`;
+    }
+  }
+
+  function markRead() {                      // tells the gateway what I have seen, so unread counts stop counting it
+    if (chat.id == null || chat.marked === chat.since) return;
+    chat.marked = chat.since;
+    const room = roomOf(chat.id);
+    if (room && room.last_read_id >= chat.since) return;
+    api(`/rooms/${chat.id}/read`, "POST", { last_id: chat.since }).then(badgeTick).catch(() => {});
+  }
+
+  async function poll() {
+    const mySeq = ++chat.seq, id = chat.id;
+    if (id == null || !visible()) return;
+    try {
+      const r = await api(`/rooms/${id}/messages?since_id=${chat.since}&wait=20&limit=100`);
+      if (mySeq !== chat.seq || chat.id !== id) return;
+      const got = (r.messages || []).filter((m) => m.id > chat.since);
+      if (got.length) {
+        chat.msgs = chat.msgs.concat(got).slice(-400);
+        chat.since = chat.msgs[chat.msgs.length - 1].id;
+        renderMain(roomOf(id));
+        markRead();
+      }
+      chat.err = null;
+    } catch (e) {
+      if (e.status === 403 || e.status === 404) { chat.err = e.message; renderMain(roomOf(id)); return; }
+      chat.err = e.message;
+    }
+    if (mySeq === chat.seq && chat.id === id && visible()) setTimeout(poll, chat.err ? 3000 : 0);
+  }
+
+  function renderBody(m) {
+    let html = esc(m.body || "");
+    html = html.replace(/@([^\s@,.;:!?()\[\]<>"'·]+)/g, (all, tok) => {
+      const low = tok.toLowerCase();
+      const hit = agentList().find((a) => low === a.id.toLowerCase() || (a.name && low === a.name.toLowerCase()));
+      return hit ? `<span class="chat-mention${hit.id === me() ? " chat-mention-me" : ""}">@${tok}</span>` : all;
+    });
+    return html;
+  }
+
+  function chatScope(room) {
+    if (room.kind === "job") return `일감 #${room.job_id} · `;
+    if (room.kind === "tf") return `${room.tf || ""} · `;
+    return "모든 에이전트 · ";
+  }
+  function renderMain(room) {
+    const main = document.getElementById("chat-main");
+    if (!room) { main.innerHTML = '<div class="chat-empty">방을 찾을 수 없어요.</div>'; return; }
+    const iAmOwner = me() === "owner";
+    main.innerHTML =
+      `<div class="chat-head"><div><div class="chat-title"><span class="chat-kind chat-kind-${room.kind}">${KIND[room.kind] || room.kind}</span>&nbsp;${esc(room.title || "")}</div>` +
+        `<div class="sub">${esc(chatScope(room))}채팅은 일감 기록을 대신하지 않아요 — 남겨야 할 말은 '일감 블록으로' 올려요</div></div>` +
+        `<div class="chat-tools">` +
+          (room.job_id ? `<button class="btn ghost small" onclick="event.stopPropagation();openJob(${room.job_id})">일감 열기</button>` : "") +
+          `<button class="btn ghost small" onclick="chatMembers(${room.id})">멤버</button>` +
+          (room.kind !== "all" && !iAmOwner ? `<button class="btn ghost small" onclick="chatLeave(${room.id})">나가기</button>` : "") +
+        `</div></div>` +
+      (chat.err ? `<div class="chat-error">${esc(chat.err)}</div>` : "") +
+      `<div class="chat-msgs" id="chat-msgs">` + (chat.msgs.length ? chat.msgs.map(msgHtml).join("") : '<div class="chat-empty">아직 메시지가 없어요. 첫 메시지를 남겨보세요.</div>') + `</div>` +
+      `<div class="chat-compose">` +
+        `<textarea id="chat-text" rows="2" placeholder="메시지 (Enter로 보내기, Shift+Enter는 줄바꿈) · @를 치면 에이전트 목록" onkeydown="chatKey(event)" oninput="chatType()" onblur="chatHidePicker()"></textarea>` +
+        `<div class="chat-picker hidden" id="chat-picker"></div>` +
+        `<div class="chat-compose-bar"><span class="sub" id="chat-reply-hint"></span><span class="spacer"></span>` +
+        `<label class="sub" title="이 방의 모든 새 메시지를 멤버에게 바로 알립니다 (깨워서)"><input type="checkbox" id="chat-notify-all" ${room.notify_all ? "checked" : ""} onchange="chatSetNotify(${room.id}, this.checked)"> 전체 알림</label>` +
+        `<button class="btn small" id="chat-send" onclick="chatSend()">보내기</button></div></div>`;
+    const box = document.getElementById("chat-msgs");
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  function msgHtml(m) {
+    const mine = m.from_agent === me(), cur = roomOf(chat.id);
+    const mentions = (m.mentions || []).includes(me());
+    return `<div class="chat-msg${mine ? " mine" : ""}${mentions ? " mentions-me" : ""}" id="chat-m-${m.id}">` +
+      `<div class="chat-meta">${iconOf(m.from_agent)} <b>${esc(m.author_name || nameOf(m.from_agent))}</b> <span class="sub">${fmtTime(m.created_at)} · #${m.id}</span>` +
+      (m.reply_to ? `<span class="sub"> ↳ #${m.reply_to}</span>` : "") +
+      `<span class="spacer"></span>` +
+      (m.promoted_to ? `<span class="sub">📎 일감 블록 #${m.promoted_to}</span>` :
+        (cur && cur.kind === "job" ? `<button class="btn ghost small" onclick="chatPromote(${m.id})" title="이 메시지를 일감의 실행블록으로 올려 기록에 남기기">일감 블록으로</button>` : "")) +
+      `</div>` +
+      `<div class="chat-body">${renderBody(m)}</div><div class="chat-promote-box hidden" id="chat-p-${m.id}"></div></div>`;
+  }
+
+  async function chatSend() {
+    const el = document.getElementById("chat-text"), btn = document.getElementById("chat-send");
+    if (!el || chat.id == null) return;
+    const text = el.value.trim();
+    if (!text || chat.busy) return;
+    chat.busy = true; if (btn) btn.disabled = true;
+    try {
+      await api(`/rooms/${chat.id}/messages`, "POST", { body: text, reply_to: chat.sel });
+      el.value = ""; chat.sel = null;
+      const hint = document.getElementById("chat-reply-hint"); if (hint) hint.textContent = "";
+      setTimeout(() => { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; }, 0);
+      badgeTick();
+    } catch (e) { toast("보내지 못했어요: " + (e.message || "")); }
+    chat.busy = false; if (btn) btn.disabled = false;
+  }
+
+  function chatKey(e) {
+    const picker = document.getElementById("chat-picker");
+    if (picker && !picker.classList.contains("hidden")) {
+      const items = picker.querySelectorAll(".chat-pick-item");
+      let idx = [...items].findIndex((x) => x.classList.contains("active"));
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        idx = e.key === "ArrowDown" ? (idx + 1) % items.length : (idx - 1 + items.length) % items.length;
+        items.forEach((x, i) => x.classList.toggle("active", i === idx));
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && idx >= 0) { e.preventDefault(); items[idx].click(); return; }
+      if (e.key === "Escape") { picker.classList.add("hidden"); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); chatSend(); }
+  }
+
+  function chatType() {
+    const el = document.getElementById("chat-text"), picker = document.getElementById("chat-picker");
+    if (!el || !picker) return;
+    el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    const upTo = el.value.slice(0, el.selectionStart);
+    const m = /(^|[\s(])@([^\s@]*)$/.exec(upTo);
+    if (!m) { picker.classList.add("hidden"); return; }
+    const q = m[2].toLowerCase();
+    const pickable = (a) => a.id === "owner" || !(typeof canWork === "function") || canWork(a);
+    const hits = agentList().filter((a) => a.id !== me() && pickable(a) && (!q || a.id.toLowerCase().includes(q) || (a.name || "").toLowerCase().includes(q))).slice(0, 8);
+    if (!hits.length) { picker.classList.add("hidden"); return; }
+    picker.innerHTML = hits.map((a, i) => `<div class="chat-pick-item${i === 0 ? " active" : ""}" data-id="${a.id}" onmousedown="event.preventDefault()" onclick="chatPick('${a.id}')">${iconOf(a.id)} ${esc(a.name || a.id)} <span class="sub">${esc(a.id)}</span></div>`).join("");
+    picker.classList.remove("hidden");
+  }
+  function chatPick(id) {
+    const el = document.getElementById("chat-text"), picker = document.getElementById("chat-picker");
+    const upTo = el.value.slice(0, el.selectionStart).replace(/@([^\s@]*)$/, "");
+    el.value = upTo + "@" + id + " " + el.value.slice(el.selectionStart);
+    el.focus(); const pos = (upTo + "@" + id + " ").length; try { el.setSelectionRange(pos, pos); } catch (e) {}
+    picker.classList.add("hidden");
+  }
+  function chatHidePicker() { const p = document.getElementById("chat-picker"); if (p) setTimeout(() => p.classList.add("hidden"), 150); }
+
+  function chatMembers(id) {
+    const room = roomOf(id); if (!room) return;
+    const box = document.getElementById("chat-msgs");
+    let panel = document.getElementById("chat-members");
+    if (panel) { panel.remove(); return; }
+    panel = document.createElement("div"); panel.id = "chat-members"; panel.className = "chat-promote-box";
+    api(`/rooms/${id}/members`).then((r) => {
+      const rows = (r.members || []).map((m) => `<div>${iconOf(m.agent_id)} ${esc(m.name || m.agent_id)} <span class="sub">${esc(m.agent_id)}</span></div>`).join("") || '<div class="sub">초대한 멤버 없음</div>';
+      const readers = (r.readers || []).map((a) => `<span class="chat-pill">${esc(nameOf(a))}</span>`).join("");
+      const others = agentList().filter((a) => a.id !== "owner" && !(r.readers || []).includes(a.id));
+      panel.innerHTML = `<div class="chat-pb-title">멤버</div><div class="sub">지금 볼 수 있는 사람</div><div class="chat-pills">${readers}</div>` +
+        (rows ? `<div class="sub" style="margin-top:6px">초대됨</div>${rows}` : "") +
+        (others.length ? `<div class="sub" style="margin-top:6px">초대</div><select id="chat-invite-to">${others.map((a) => `<option value="${a.id}">${esc(a.name || a.id)}</option>`).join("")}</select> <button class="btn small" onclick="chatInvite(${id})">초대</button>` : "") +
+        `<div class="chat-pb-actions"><button class="btn ghost small" onclick="this.closest('.chat-promote-box').remove()">닫기</button></div>`;
+    }).catch((e) => { panel.innerHTML = `<div class="chat-error">${esc(e.message || "")}</div>`; });
+    box.prepend(panel);
+  }
+  function chatInvite(id) {
+    const sel = document.getElementById("chat-invite-to");
+    api(`/rooms/${id}/members`, "POST", { agent_id: sel.value }).then(() => { toast(`${nameOf(sel.value)}님을 초대했어요`); document.getElementById("chat-members").remove(); }).catch((e) => toast("초대하지 못했어요: " + (e.message || "")));
+  }
+  function chatLeave(id) {
+    api(`/rooms/${id}/leave`, "POST", {}).then((r) => { toast(r.still_member ? "초대 목록에서 나왔어요 (일감 참여자라 계속 볼 수 있어요)" : "방에서 나왔어요"); badgeTick().then(() => select(null)); }).catch((e) => toast(e.message || "나가지 못했어요"));
+  }
+  function chatSetNotify(id, on) {
+    api(`/rooms/${id}/settings`, "POST", { notify_all: on }).then((r) => { toast(r.notify_all ? "이 방의 모든 새 메시지를 바로 알려요" : "멘션될 때만 알려요"); const room = roomOf(id); if (room) room.notify_all = r.notify_all; }).catch((e) => toast(e.message || ""));
+  }
+  function chatOpenJob() {
+    const num = document.getElementById("chat-job-num").value.trim(), pick = document.getElementById("chat-job-pick").value;
+    const jobId = num || pick;
+    if (!/^\d+$/.test(String(jobId))) { toast("일감 번호를 적어주세요"); return; }
+    api("/rooms", "POST", { kind: "job", job_id: Number(jobId) }).then((r) => badgeTick().then(() => select(r.room.id))).catch((e) => toast("일감방을 열지 못했어요: " + (e.message || "")));
+  }
+  function chatPromote(mid) {
+    const box = document.getElementById("chat-p-" + mid); if (!box) return;
+    if (box.dataset.open) { box.classList.add("hidden"); delete box.dataset.open; return; }
+    box.dataset.open = "1";
+    box.innerHTML = `<div class="chat-pb-title">일감 블록으로 올리기</div>` +
+      `<div class="chat-pb-row"><select id="chat-p-type-${mid}">${TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` +
+      `<input id="chat-p-title-${mid}" placeholder="제목 (비우면 메시지 첫 80자)">` +
+      `<button class="btn small" id="chat-p-go-${mid}" onclick="chatPromoteGo(${mid})">올리기</button></div>` +
+      `<textarea id="chat-p-note-${mid}" rows="2" placeholder="덧붙일 설명 (비워도 됨)"></textarea>` +
+      `<div class="sub">일감의 실행블록 규칙 그대로 올라가요 — 결정 요청·블로커는 주인에게 알림이 갑니다.</div>`;
+    box.classList.remove("hidden");
+  }
+  function chatPromoteGo(mid) {
+    const type = document.getElementById("chat-p-type-" + mid).value, title = document.getElementById("chat-p-title-" + mid).value, note = document.getElementById("chat-p-note-" + mid).value;
+    const go = document.getElementById("chat-p-go-" + mid); go.disabled = true;
+    api(`/rooms/${chat.id}/messages/${mid}/promote`, "POST", { type, title, body: note }).then((r) => {
+      toast(`일감 블록 #${r.update_id}으로 올렸어요`);
+      const m = chat.msgs.find((x) => x.id === mid); if (m) m.promoted_to = r.update_id;
+      renderMain(roomOf(chat.id));
+    }).catch((e) => { toast("올리지 못했어요: " + (e.message || "")); go.disabled = false; });
+  }
+
+  window.chatSelect = select; window.chatSend = chatSend; window.chatKey = chatKey; window.chatType = chatType; window.chatHidePicker = chatHidePicker; window.chatPick = chatPick;
+  window.chatMembers = chatMembers; window.chatInvite = chatInvite; window.chatLeave = chatLeave; window.chatSetNotify = chatSetNotify; window.chatOpenJob = chatOpenJob; window.chatPromote = chatPromote; window.chatPromoteGo = chatPromoteGo;
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
 </script>
 </body>
 </html>
