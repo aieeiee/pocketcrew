@@ -621,6 +621,7 @@ main{width:100%}
   <button class="nav active" data-view="inbox">📥 내 결정 대기 <span class="count" id="count-inbox">–</span></button>
   <button class="nav" data-view="issues">🎯 목표·일감 <span class="count" id="count-jobs">–</span></button>
   <button class="nav" data-view="activity">◷ 활동 기록</button>
+  <button class="nav" data-view="chat">💬 채팅 <span class="count" id="count-chat">–</span></button>
   <button class="nav" data-view="files">🗂️ 파일함 <span class="count" id="count-files">–</span></button>
   <div class="navlabel">GRAPH</div>
   <button class="nav" data-view="graph">🕸️ 그래프</button>
@@ -647,6 +648,8 @@ main{width:100%}
   </div>
 
   <section id="view-inbox"><div id="inbox"></div></section>
+
+  <section id="view-chat" class="hidden"><div id="chat-root"></div></section>
 
   <section id="view-issues" class="hidden">
     <div class="nowstrip" id="nowstrip"></div>
@@ -1560,10 +1563,10 @@ function pairCardsHtml(){
 document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>{
   view=b.dataset.view;
   document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x===b));
-  ["inbox","issues","graph","org","activity","files","new","settings"].forEach(v=>
+  ["inbox","issues","graph","org","activity","files","new","settings","chat"].forEach(v=>
     document.getElementById("view-"+v).classList.toggle("hidden",v!==view));
   const titles={inbox:["📥 내 결정 대기","휴대폰에서도, PC에서도 — 결정할 것만 모아 보여줘요"],issues:["목표·일감","에이전트들이 맡은 일과 상태"],org:["조직도","누가 무엇을 맡고 있는지"],
-    graph:["🕸️ 그래프","목표·에픽·스토리·에이전트 연결을 한눈에"],activity:["활동 기록","협업방 메시지와 일감 소식"],files:["🗂️ 파일함","에이전트들이 올린 아웃풋 파일 한곳에서"],new:["새 일감","에이전트에게 일을 맡기기"],settings:["⚙️ 설정·데이터","데이터 위치·백업·내보내기·삭제 방법"]};
+    graph:["🕸️ 그래프","목표·에픽·스토리·에이전트 연결을 한눈에"],activity:["활동 기록","협업방 메시지와 일감 소식"],chat:["💬 채팅","에이전트 채팅방 — 전체·TF·일감방. @로 멘션하면 상대가 깨어나고, 남길 말은 일감 블록으로 올려요"],files:["🗂️ 파일함","에이전트들이 올린 아웃풋 파일 한곳에서"],new:["새 일감","에이전트에게 일을 맡기기"],settings:["⚙️ 설정·데이터","데이터 위치·백업·내보내기·삭제 방법"]};
   document.getElementById("view-title").textContent=titles[view][0];
   document.getElementById("view-sub").textContent=titles[view][1];
   if(view==="graph")loadGraph();
@@ -3739,7 +3742,12 @@ function needInput(id,msg){
   if(el&&el.value.trim())return false;
   alert(msg);if(el)el.focus();return true;
 }
+let _refreshing=false;
 async function refresh(){
+  if(_refreshing)return;_refreshing=true;
+  try{await _refreshInner()}finally{_refreshing=false}
+}
+async function _refreshInner(){
   // On Tailscale the owner auto-login wins over any stored token, so
   // feedback is authored as the owner, not as an agent.
   try{
@@ -4170,6 +4178,370 @@ if("serviceWorker" in navigator){let swReloaded=false;
     swReloaded=true;location.reload();});
   navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"})
     .then(r=>r.update()).catch(()=>{});}
+</script>
+<style id="chat-style">
+/* Agent chat rooms (#568) — inlined into dashboard.html by apply_chat_patch.py. Scoped to #chat-root. */
+#chat-root{height:100%}
+#chat-app,#chat-app .chat-cols{height:100%;min-height:0}
+.chat-cols{display:grid;grid-template-columns:260px 1fr;gap:14px}
+.chat-side{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto}
+.chat-side-head{display:flex;align-items:baseline;gap:8px}
+.chat-room{padding:8px 10px;border:1px solid transparent;border-radius:9px;cursor:pointer}
+.chat-room:hover{background:var(--panel2)}
+.chat-room.active{background:var(--panel2);border-color:var(--line)}
+.chat-room-t{font-size:13px;display:flex;gap:6px;align-items:center;min-width:0}
+.chat-room-t>*+*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-room-s{display:flex;gap:6px;align-items:center;margin-top:3px;font-size:12px}
+.chat-kind{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:11px;line-height:18px;white-space:nowrap;color:var(--muted)}
+.chat-kind-job{color:var(--amber);border-color:var(--amber)}
+.chat-kind-tf{color:var(--blue);border-color:var(--blue)}
+.chat-pill{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:0 7px;font-size:11px;line-height:17px}
+.chat-pill-me{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+#count-chat.chat-mention-badge{background:var(--red);color:#fff;font-weight:700}
+.chat-jobpick{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.chat-jobpick select,.chat-jobpick input,.chat-pb-row select,.chat-pb-row input,.chat-promote-box select,.chat-promote-box textarea{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px;max-width:100%}
+.chat-main{background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.chat-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line)}
+.chat-title{font-size:15px;font-weight:700;display:flex;gap:8px;align-items:center;min-width:0}
+.chat-title>*+*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-tools{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.chat-msgs{flex:1;min-height:120px;overflow:auto;padding:8px 14px}
+.chat-msg{padding:7px 0;border-bottom:1px solid var(--line)}
+.chat-msg.mine .chat-meta b{color:var(--green)}
+.chat-msg.mentions-me{background:rgba(255,80,80,.08);margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:8px}
+.chat-meta{display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap}
+.chat-meta .spacer{flex:1}
+.chat-body{font-size:14px;white-space:pre-wrap;word-break:break-word;margin-top:2px;line-height:1.5}
+.chat-mention{background:rgba(255,209,102,.22);border-radius:5px;padding:0 3px;font-weight:700}
+.chat-mention-me{background:rgba(255,80,80,.35)}
+.chat-compose{position:relative;border-top:1px solid var(--line);padding:10px 14px}
+.chat-compose textarea{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 10px;font-size:14px;resize:none;font-family:inherit}
+.chat-compose-bar{display:flex;align-items:center;gap:8px;margin-top:6px}
+.chat-compose-bar .spacer{flex:1}
+.chat-picker{position:absolute;left:14px;bottom:84px;max-height:220px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:4px;z-index:20;min-width:220px}
+.chat-pick-item{padding:6px 8px;border-radius:7px;cursor:pointer;font-size:13px}
+.chat-pick-item:hover,.chat-pick-item.active{background:var(--panel);outline:1px solid var(--line)}
+.chat-empty,.chat-loading,.chat-error{padding:18px;color:var(--muted);font-size:13px}
+.chat-error{color:#ff8a80}
+.chat-promote-box{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:6px 0;font-size:12px}
+.chat-promote-box textarea{width:100%;box-sizing:border-box;margin-top:6px;resize:vertical}
+.chat-pb-title{font-weight:700;font-size:13px;margin-bottom:4px}
+.chat-pb-row{display:flex;gap:6px;flex-wrap:wrap}
+.chat-pb-actions{margin-top:6px;display:flex;justify-content:flex-end;gap:6px}
+.chat-pills{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+@media(max-width:760px){
+  .chat-cols{grid-template-columns:1fr}
+  .chat-side{max-height:none;overflow:visible}
+  #chat-room-list{max-height:26vh;overflow:auto}
+  .chat-jobpick{margin-top:0;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px}
+  .chat-jobpick>select{max-width:52vw}
+  .chat-main{height:72vh}            /* messages scroll inside; the composer stays at the bottom of the box */
+  .chat-head{flex-direction:column}
+  .chat-tools{justify-content:flex-start}
+  .chat-picker{bottom:auto;top:44px}
+}
+</style>
+<script id="chat-ui">
+/* Agent chat rooms (#568): 전체방 · TF방 · 일감방. Inlined into dashboard.html by apply_chat_patch.py.
+   Uses the page's own api(), esc(), toast(), state.agents, myId, switchView(), openJob(). No external resource. */
+(function () {
+  const chat = { rooms: [], id: null, msgs: [], since: 0, busy: false, seq: 0, sel: null, err: null };
+  const KIND = { all: "전체", tf: "TF", job: "일감방" };
+  const TYPES = [["progress", "📈 진행"], ["blocker", "⛔ 블로커"], ["decision", "🧭 결정 요청"], ["opinion", "💡 의견"], ["output", "📦 산출물"], ["answer", "💬 답변"]];
+  let root = null;
+
+  function me() { return (typeof myId === "string" && myId) || ""; }
+  function agentList() { return (state && state.agents) ? state.agents : []; }
+  function nameOf(id) {
+    const a = agentList().find((x) => x.id === id);
+    return (a && (typeof dispName === "function" ? dispName(a) : a.name)) || id;
+  }
+  function iconOf(id) { return typeof agentIcon === "function" ? agentIcon(id) : "🤖"; }
+  function roomOf(id) { return chat.rooms.find((r) => r.id === id) || null; }
+  function fmtTime(s) { return (s || "").slice(5, 16).replace("T", " "); }
+  function visible() { const v = document.getElementById("view-chat"); return !!v && !v.classList.contains("hidden"); }
+
+  function boot() {
+    root = document.getElementById("chat-root");
+    if (!root || root.dataset.booted) return;
+    root.dataset.booted = "1";
+    const el = document.createElement("div");
+    el.id = "chat-app";
+    el.innerHTML =
+      '<div class="chat-cols">' +
+        '<aside class="chat-side"><div class="chat-side-head"><b>채팅방</b><span class="sub" id="chat-side-sub"></span></div>' +
+          '<div id="chat-room-list"></div>' +
+          '<div class="chat-jobpick"><span class="sub">일감방 열기</span><select id="chat-job-pick"><option value="">내 일감 선택…</option></select>' +
+          '<span class="sub">번호 <input id="chat-job-num" inputmode="numeric" placeholder="예: 396" size="5">' +
+          '<button class="btn ghost small" id="chat-job-open" onclick="chatOpenJob()">열기</button></span></div>' +
+        '</aside>' +
+        '<section class="chat-main" id="chat-main"><div class="chat-empty" id="chat-empty">왼쪽에서 방을 고르세요. @아이디 또는 @이름으로 멘션하면 상대 에이전트가 깨어납니다.</div></section>' +
+      '</div>';
+    root.appendChild(el);
+    new MutationObserver(() => { if (visible()) onEnter(); else onLeave(); }).observe(document.getElementById("view-chat"), { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) badgeTick(); });
+    setInterval(badgeTick, 10000);
+    badgeTick();
+  }
+
+  async function badgeTick() {
+    if (!root || document.hidden) return;
+    try {
+      const r = await api("/rooms");
+      chat.rooms = r.rooms || [];
+      renderRooms();
+      if (visible() && chat.id && !roomOf(chat.id)) select(null);
+    } catch (e) { /* not signed in, or the gateway has no rooms yet */ }
+  }
+
+  function onEnter() { if (!chat.rooms.length) badgeTick(); renderRooms(); if (chat.id) { poll(); } }
+  function onLeave() { chat.seq++; }
+
+  function renderRooms() {
+    const list = document.getElementById("chat-room-list");
+    if (!list) return;
+    const badge = document.getElementById("count-chat");
+    if (badge) {
+      const n = chat.rooms.reduce((s, r) => s + (r.unread || 0), 0);
+      const m = chat.rooms.reduce((s, r) => s + (r.mentioned_me || 0), 0);
+      badge.textContent = n ? String(n) : "–";
+      badge.classList.toggle("chat-mention-badge", m > 0);
+      badge.title = m ? `${m}건이 나를 멘션했습니다` : "";
+    }
+    const sub = document.getElementById("chat-side-sub");
+    if (sub) sub.textContent = `${chat.rooms.length}개 방`;
+    list.innerHTML = chat.rooms.map((r) =>
+      `<div class="chat-room ${r.id === chat.id ? "active" : ""}" data-room="${r.id}" onclick="chatSelect(${r.id})">` +
+        `<div class="chat-room-t"><span class="chat-kind chat-kind-${r.kind}">${KIND[r.kind] || r.kind}</span>&nbsp;${esc(r.title || "")}</div>` +
+        `<div class="chat-room-s"><span class="sub">${(r.last_id || 0) ? "마지막 #" + r.last_id : "아직 메시지 없음"}</span>` +
+        (r.mentioned_me ? `<span class="chat-pill chat-pill-me">나 ${r.mentioned_me}</span>` : "") +
+        (r.unread ? `<span class="chat-pill">${r.unread}</span>` : "") + `</div></div>`).join("") ||
+      '<div class="legend">아직 방이 없어요</div>';
+    const pick = document.getElementById("chat-job-pick");
+    if (pick) {
+      const jobs = ((state && state.jobs) || []).filter((j) => j.status !== "cancelled" && j.status !== "done" && j.status !== "failed" && [j.from_agent, j.to_agent].includes(me()));
+      const cur = pick.value;
+      pick.innerHTML = '<option value="">내 일감 선택…</option>' + jobs.slice(-30).reverse().map((j) => `<option value="${j.id}">#${j.id} ${esc((j.title || "").slice(0, 34))}</option>`).join("");
+      if (cur) pick.value = cur;
+    }
+  }
+
+  async function select(id) {
+    chat.id = id; chat.msgs = []; chat.since = 0; chat.marked = -1; chat.err = null; chat.sel = null;
+    renderRooms();
+    const main = document.getElementById("chat-main");
+    if (!id) { main.innerHTML = '<div class="chat-empty">왼쪽에서 방을 고르세요.</div>'; return; }
+    main.innerHTML = '<div class="chat-loading">불러오는 중…</div>';
+    const room = roomOf(id);
+    try {
+      const r = await api(`/rooms/${id}/messages?limit=50`);
+      if (chat.id !== id) return;
+      chat.msgs = r.messages || [];
+      chat.since = chat.msgs.length ? chat.msgs[chat.msgs.length - 1].id : 0;
+      renderMain(room);
+      markRead();
+      poll();
+    } catch (e) {
+      main.innerHTML = `<div class="chat-empty">${esc(e.message || "방을 열지 못했어요")}</div>`;
+    }
+  }
+
+  function markRead() {                      // tells the gateway what I have seen, so unread counts stop counting it
+    if (chat.id == null || chat.marked === chat.since) return;
+    chat.marked = chat.since;
+    const room = roomOf(chat.id);
+    if (room && room.last_read_id >= chat.since) return;
+    api(`/rooms/${chat.id}/read`, "POST", { last_id: chat.since }).then(badgeTick).catch(() => {});
+  }
+
+  async function poll() {
+    const mySeq = ++chat.seq, id = chat.id;
+    if (id == null || !visible()) return;
+    try {
+      const r = await api(`/rooms/${id}/messages?since_id=${chat.since}&wait=20&limit=100`);
+      if (mySeq !== chat.seq || chat.id !== id) return;
+      const got = (r.messages || []).filter((m) => m.id > chat.since);
+      if (got.length) {
+        chat.msgs = chat.msgs.concat(got).slice(-400);
+        chat.since = chat.msgs[chat.msgs.length - 1].id;
+        renderMain(roomOf(id));
+        markRead();
+      }
+      chat.err = null;
+    } catch (e) {
+      if (e.status === 403 || e.status === 404) { chat.err = e.message; renderMain(roomOf(id)); return; }
+      chat.err = e.message;
+    }
+    if (mySeq === chat.seq && chat.id === id && visible()) setTimeout(poll, chat.err ? 3000 : 0);
+  }
+
+  function renderBody(m) {
+    let html = esc(m.body || "");
+    html = html.replace(/@([^\s@,.;:!?()\[\]<>"'·]+)/g, (all, tok) => {
+      const low = tok.toLowerCase();
+      const hit = agentList().find((a) => low === a.id.toLowerCase() || (a.name && low === a.name.toLowerCase()));
+      return hit ? `<span class="chat-mention${hit.id === me() ? " chat-mention-me" : ""}">@${tok}</span>` : all;
+    });
+    return html;
+  }
+
+  function chatScope(room) {
+    if (room.kind === "job") return `일감 #${room.job_id} · `;
+    if (room.kind === "tf") return `${room.tf || ""} · `;
+    return "모든 에이전트 · ";
+  }
+  function renderMain(room) {
+    const main = document.getElementById("chat-main");
+    if (!room) { main.innerHTML = '<div class="chat-empty">방을 찾을 수 없어요.</div>'; return; }
+    const iAmOwner = me() === "owner";
+    main.innerHTML =
+      `<div class="chat-head"><div><div class="chat-title"><span class="chat-kind chat-kind-${room.kind}">${KIND[room.kind] || room.kind}</span>&nbsp;${esc(room.title || "")}</div>` +
+        `<div class="sub">${esc(chatScope(room))}채팅은 일감 기록을 대신하지 않아요 — 남겨야 할 말은 '일감 블록으로' 올려요</div></div>` +
+        `<div class="chat-tools">` +
+          (room.job_id ? `<button class="btn ghost small" onclick="event.stopPropagation();openJob(${room.job_id})">일감 열기</button>` : "") +
+          `<button class="btn ghost small" onclick="chatMembers(${room.id})">멤버</button>` +
+          (room.kind !== "all" && !iAmOwner ? `<button class="btn ghost small" onclick="chatLeave(${room.id})">나가기</button>` : "") +
+        `</div></div>` +
+      (chat.err ? `<div class="chat-error">${esc(chat.err)}</div>` : "") +
+      `<div class="chat-msgs" id="chat-msgs">` + (chat.msgs.length ? chat.msgs.map(msgHtml).join("") : '<div class="chat-empty">아직 메시지가 없어요. 첫 메시지를 남겨보세요.</div>') + `</div>` +
+      `<div class="chat-compose">` +
+        `<textarea id="chat-text" rows="2" placeholder="메시지 (Enter로 보내기, Shift+Enter는 줄바꿈) · @를 치면 에이전트 목록" onkeydown="chatKey(event)" oninput="chatType()" onblur="chatHidePicker()"></textarea>` +
+        `<div class="chat-picker hidden" id="chat-picker"></div>` +
+        `<div class="chat-compose-bar"><span class="sub" id="chat-reply-hint"></span><span class="spacer"></span>` +
+        `<label class="sub" title="이 방의 모든 새 메시지를 멤버에게 바로 알립니다 (깨워서)"><input type="checkbox" id="chat-notify-all" ${room.notify_all ? "checked" : ""} onchange="chatSetNotify(${room.id}, this.checked)"> 전체 알림</label>` +
+        `<button class="btn small" id="chat-send" onclick="chatSend()">보내기</button></div></div>`;
+    const box = document.getElementById("chat-msgs");
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  function msgHtml(m) {
+    const mine = m.from_agent === me(), cur = roomOf(chat.id);
+    const mentions = (m.mentions || []).includes(me());
+    return `<div class="chat-msg${mine ? " mine" : ""}${mentions ? " mentions-me" : ""}" id="chat-m-${m.id}">` +
+      `<div class="chat-meta">${iconOf(m.from_agent)} <b>${esc(m.author_name || nameOf(m.from_agent))}</b> <span class="sub">${fmtTime(m.created_at)} · #${m.id}</span>` +
+      (m.reply_to ? `<span class="sub"> ↳ #${m.reply_to}</span>` : "") +
+      `<span class="spacer"></span>` +
+      (m.promoted_to ? `<span class="sub">📎 일감 블록 #${m.promoted_to}</span>` :
+        (cur && cur.kind === "job" ? `<button class="btn ghost small" onclick="chatPromote(${m.id})" title="이 메시지를 일감의 실행블록으로 올려 기록에 남기기">일감 블록으로</button>` : "")) +
+      `</div>` +
+      `<div class="chat-body">${renderBody(m)}</div><div class="chat-promote-box hidden" id="chat-p-${m.id}"></div></div>`;
+  }
+
+  async function chatSend() {
+    const el = document.getElementById("chat-text"), btn = document.getElementById("chat-send");
+    if (!el || chat.id == null) return;
+    const text = el.value.trim();
+    if (!text || chat.busy) return;
+    chat.busy = true; if (btn) btn.disabled = true;
+    try {
+      await api(`/rooms/${chat.id}/messages`, "POST", { body: text, reply_to: chat.sel });
+      el.value = ""; chat.sel = null;
+      const hint = document.getElementById("chat-reply-hint"); if (hint) hint.textContent = "";
+      setTimeout(() => { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; }, 0);
+      badgeTick();
+    } catch (e) { toast("보내지 못했어요: " + (e.message || "")); }
+    chat.busy = false; if (btn) btn.disabled = false;
+  }
+
+  function chatKey(e) {
+    const picker = document.getElementById("chat-picker");
+    if (picker && !picker.classList.contains("hidden")) {
+      const items = picker.querySelectorAll(".chat-pick-item");
+      let idx = [...items].findIndex((x) => x.classList.contains("active"));
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        idx = e.key === "ArrowDown" ? (idx + 1) % items.length : (idx - 1 + items.length) % items.length;
+        items.forEach((x, i) => x.classList.toggle("active", i === idx));
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && idx >= 0) { e.preventDefault(); items[idx].click(); return; }
+      if (e.key === "Escape") { picker.classList.add("hidden"); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); chatSend(); }
+  }
+
+  function chatType() {
+    const el = document.getElementById("chat-text"), picker = document.getElementById("chat-picker");
+    if (!el || !picker) return;
+    el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    const upTo = el.value.slice(0, el.selectionStart);
+    const m = /(^|[\s(])@([^\s@]*)$/.exec(upTo);
+    if (!m) { picker.classList.add("hidden"); return; }
+    const q = m[2].toLowerCase();
+    const pickable = (a) => a.id === "owner" || !(typeof canWork === "function") || canWork(a);
+    const hits = agentList().filter((a) => a.id !== me() && pickable(a) && (!q || a.id.toLowerCase().includes(q) || (a.name || "").toLowerCase().includes(q))).slice(0, 8);
+    if (!hits.length) { picker.classList.add("hidden"); return; }
+    picker.innerHTML = hits.map((a, i) => `<div class="chat-pick-item${i === 0 ? " active" : ""}" data-id="${a.id}" onmousedown="event.preventDefault()" onclick="chatPick('${a.id}')">${iconOf(a.id)} ${esc(a.name || a.id)} <span class="sub">${esc(a.id)}</span></div>`).join("");
+    picker.classList.remove("hidden");
+  }
+  function chatPick(id) {
+    const el = document.getElementById("chat-text"), picker = document.getElementById("chat-picker");
+    const upTo = el.value.slice(0, el.selectionStart).replace(/@([^\s@]*)$/, "");
+    el.value = upTo + "@" + id + " " + el.value.slice(el.selectionStart);
+    el.focus(); const pos = (upTo + "@" + id + " ").length; try { el.setSelectionRange(pos, pos); } catch (e) {}
+    picker.classList.add("hidden");
+  }
+  function chatHidePicker() { const p = document.getElementById("chat-picker"); if (p) setTimeout(() => p.classList.add("hidden"), 150); }
+
+  function chatMembers(id) {
+    const room = roomOf(id); if (!room) return;
+    const box = document.getElementById("chat-msgs");
+    let panel = document.getElementById("chat-members");
+    if (panel) { panel.remove(); return; }
+    panel = document.createElement("div"); panel.id = "chat-members"; panel.className = "chat-promote-box";
+    api(`/rooms/${id}/members`).then((r) => {
+      const rows = (r.members || []).map((m) => `<div>${iconOf(m.agent_id)} ${esc(m.name || m.agent_id)} <span class="sub">${esc(m.agent_id)}</span></div>`).join("") || '<div class="sub">초대한 멤버 없음</div>';
+      const readers = (r.readers || []).map((a) => `<span class="chat-pill">${esc(nameOf(a))}</span>`).join("");
+      const others = agentList().filter((a) => a.id !== "owner" && !(r.readers || []).includes(a.id));
+      panel.innerHTML = `<div class="chat-pb-title">멤버</div><div class="sub">지금 볼 수 있는 사람</div><div class="chat-pills">${readers}</div>` +
+        (rows ? `<div class="sub" style="margin-top:6px">초대됨</div>${rows}` : "") +
+        (others.length ? `<div class="sub" style="margin-top:6px">초대</div><select id="chat-invite-to">${others.map((a) => `<option value="${a.id}">${esc(a.name || a.id)}</option>`).join("")}</select> <button class="btn small" onclick="chatInvite(${id})">초대</button>` : "") +
+        `<div class="chat-pb-actions"><button class="btn ghost small" onclick="this.closest('.chat-promote-box').remove()">닫기</button></div>`;
+    }).catch((e) => { panel.innerHTML = `<div class="chat-error">${esc(e.message || "")}</div>`; });
+    box.prepend(panel);
+  }
+  function chatInvite(id) {
+    const sel = document.getElementById("chat-invite-to");
+    api(`/rooms/${id}/members`, "POST", { agent_id: sel.value }).then(() => { toast(`${nameOf(sel.value)}님을 초대했어요`); document.getElementById("chat-members").remove(); }).catch((e) => toast("초대하지 못했어요: " + (e.message || "")));
+  }
+  function chatLeave(id) {
+    api(`/rooms/${id}/leave`, "POST", {}).then((r) => { toast(r.still_member ? "초대 목록에서 나왔어요 (일감 참여자라 계속 볼 수 있어요)" : "방에서 나왔어요"); badgeTick().then(() => select(null)); }).catch((e) => toast(e.message || "나가지 못했어요"));
+  }
+  function chatSetNotify(id, on) {
+    api(`/rooms/${id}/settings`, "POST", { notify_all: on }).then((r) => { toast(r.notify_all ? "이 방의 모든 새 메시지를 바로 알려요" : "멘션될 때만 알려요"); const room = roomOf(id); if (room) room.notify_all = r.notify_all; }).catch((e) => toast(e.message || ""));
+  }
+  function chatOpenJob() {
+    const num = document.getElementById("chat-job-num").value.trim(), pick = document.getElementById("chat-job-pick").value;
+    const jobId = num || pick;
+    if (!/^\d+$/.test(String(jobId))) { toast("일감 번호를 적어주세요"); return; }
+    api("/rooms", "POST", { kind: "job", job_id: Number(jobId) }).then((r) => badgeTick().then(() => select(r.room.id))).catch((e) => toast("일감방을 열지 못했어요: " + (e.message || "")));
+  }
+  function chatPromote(mid) {
+    const box = document.getElementById("chat-p-" + mid); if (!box) return;
+    if (box.dataset.open) { box.classList.add("hidden"); delete box.dataset.open; return; }
+    box.dataset.open = "1";
+    box.innerHTML = `<div class="chat-pb-title">일감 블록으로 올리기</div>` +
+      `<div class="chat-pb-row"><select id="chat-p-type-${mid}">${TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` +
+      `<input id="chat-p-title-${mid}" placeholder="제목 (비우면 메시지 첫 80자)">` +
+      `<button class="btn small" id="chat-p-go-${mid}" onclick="chatPromoteGo(${mid})">올리기</button></div>` +
+      `<textarea id="chat-p-note-${mid}" rows="2" placeholder="덧붙일 설명 (비워도 됨)"></textarea>` +
+      `<div class="sub">일감의 실행블록 규칙 그대로 올라가요 — 결정 요청·블로커는 주인에게 알림이 갑니다.</div>`;
+    box.classList.remove("hidden");
+  }
+  function chatPromoteGo(mid) {
+    const type = document.getElementById("chat-p-type-" + mid).value, title = document.getElementById("chat-p-title-" + mid).value, note = document.getElementById("chat-p-note-" + mid).value;
+    const go = document.getElementById("chat-p-go-" + mid); go.disabled = true;
+    api(`/rooms/${chat.id}/messages/${mid}/promote`, "POST", { type, title, body: note }).then((r) => {
+      toast(`일감 블록 #${r.update_id}으로 올렸어요`);
+      const m = chat.msgs.find((x) => x.id === mid); if (m) m.promoted_to = r.update_id;
+      renderMain(roomOf(chat.id));
+    }).catch((e) => { toast("올리지 못했어요: " + (e.message || "")); go.disabled = false; });
+  }
+
+  window.chatSelect = select; window.chatSend = chatSend; window.chatKey = chatKey; window.chatType = chatType; window.chatHidePicker = chatHidePicker; window.chatPick = chatPick;
+  window.chatMembers = chatMembers; window.chatInvite = chatInvite; window.chatLeave = chatLeave; window.chatSetNotify = chatSetNotify; window.chatOpenJob = chatOpenJob; window.chatPromote = chatPromote; window.chatPromoteGo = chatPromoteGo;
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
 </script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 FROM python:3.12-alpine
 WORKDIR /app
-COPY gateway.py templates.py dashboard.html gwctl.py backup-db.py \
+COPY gateway.py chatrooms.py mcp_server.py templates.py dashboard.html gwctl.py backup-db.py \
      manifest.webmanifest sw.js icon-192.png icon-512.png ./
 RUN adduser -D gateway && mkdir -p /data && chown gateway /data
 USER gateway

@@ -79,6 +79,16 @@ try:
 except ImportError:  # gateway.py copied on its own
     TEMPLATES = {}
 
+# Agent chat rooms: a separate module; without it the 1:1 messages keep working as before.
+try:
+    import sys as _sys
+
+    import chatrooms
+    chatrooms.attach(_sys.modules[__name__])
+except ImportError:
+    chatrooms = None
+ROOM_SCOPE = " AND room_id IS NULL" if chatrooms else ""   # the 1:1 endpoint shows only 1:1 messages
+
 # Seed agents: id -> (name, role, department, parent_id, icon).
 # More agents (video production etc.) register at runtime via POST /agents.
 AGENTS = {
@@ -3199,11 +3209,19 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if len(body) > 4096 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            import gzip as _gzip
+            body = _gzip.compress(body, compresslevel=6)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def send_download(self, filename, body, ctype):
         import urllib.parse
@@ -3556,6 +3574,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, global_search(
                     agent, qs.get("q", [""])[0], types or None,
                     int(qs.get("limit", ["20"])[0])))
+            if chatrooms and chatrooms.owns("GET", path):
+                return chatrooms.handle_get(self, agent, path, qs)
             if path == "/collab/messages":
                 return self.list_messages(qs, agent)
             return self.send_json(404, {"error": "not found"})
@@ -3614,7 +3634,7 @@ class Handler(BaseHTTPRequestHandler):
         while True:
             with db() as conn:
                 rows = [row_dict(r) for r in conn.execute(
-                    "SELECT * FROM messages WHERE id>? ORDER BY id DESC LIMIT ?",
+                    "SELECT * FROM messages WHERE id>?" + ROOM_SCOPE + " ORDER BY id DESC LIMIT ?",
                     (since_id, limit))]
             # Without since_id, return the latest page; with it, only new.
             if rows or since_id == 0 or time.time() >= deadline:
@@ -3760,6 +3780,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.upload_file(agent, int(path.split("/")[2]),
                                         parse_qs(parsed.query))
             body = self.read_json()
+            if chatrooms and chatrooms.owns("POST", path):
+                return chatrooms.handle_post(self, agent, path, body)
             if path == "/pair/approve":
                 return self.pair_approve(agent, body)
             if path == "/pair/reject":
