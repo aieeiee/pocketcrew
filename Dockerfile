@@ -2,6 +2,8 @@ FROM python:3.12-alpine
 WORKDIR /app
 COPY gateway.py templates.py dashboard.html gwctl.py backup-db.py \
      manifest.webmanifest sw.js icon-192.png icon-512.png ./
+COPY pocketcrew ./pocketcrew
+COPY static ./static
 RUN adduser -D gateway && mkdir -p /data && chown gateway /data
 USER gateway
 ENV GW_BIND=0.0.0.0 GW_PORT=8787 GW_DB=/data/gateway.db \
