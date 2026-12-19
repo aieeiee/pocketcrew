@@ -30,6 +30,39 @@ from urllib.parse import parse_qs, urlparse
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("GW_DB", BASE / "gateway.db"))
 TOKENS_PATH = Path(os.environ.get("GW_TOKENS_FILE", BASE / "tokens.json"))
+
+def _data_dir():
+    """Directory for mutable runtime state (files/, .session-secret).
+    Uses GW_DATA_DIR when set, otherwise DB_PATH.parent so containerized runs
+    (/data/gateway.db) write inside the writable volume while local installs
+    (BASE/gateway.db) keep the exact same directory layout."""
+    override = os.environ.get("GW_DATA_DIR")
+    return Path(override) if override else DB_PATH.parent
+
+
+def _resolve_stored_file(rel_path):
+    """Resolve an uploaded file path safely under _data_dir() (falling back to
+    BASE for legacy records), preventing directory traversal."""
+    if not rel_path:
+        return None
+    rel = Path(rel_path)
+    if rel.is_absolute():
+        return None
+    roots = [_data_dir().resolve()]
+    base_resolved = BASE.resolve()
+    if base_resolved not in roots:
+        roots.append(base_resolved)
+    fallback = None
+    for root in roots:
+        candidate = (root / rel).resolve()
+        if root not in candidate.parents:
+            continue
+        if candidate.exists():
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
+
 PORT = int(os.environ.get("GW_PORT", "8787"))
 BINDS = [b.strip() for b in os.environ.get("GW_BIND", "127.0.0.1").split(",") if b.strip()]
 DEMO = os.environ.get("GW_DEMO") == "1"  # read-only sample data, no auth
@@ -55,7 +88,7 @@ def _harden_db_files():
 def _harden_sensitive_files():
     _harden_db_files()
     _private_file(TOKENS_PATH)
-    _private_file(BASE / ".session-secret")
+    _private_file(_data_dir() / ".session-secret")
     for pattern in ("*.db.bak*",):
         for path in BASE.glob(pattern):
             _private_file(path)
@@ -68,7 +101,7 @@ def _harden_sensitive_files():
         for path in backups.glob("*"):
             if path.is_file():
                 _private_file(path)
-    files_dir = BASE / "files"
+    files_dir = _data_dir() / "files"
     if files_dir.is_dir():
         try:
             files_dir.chmod(0o700)
@@ -458,6 +491,7 @@ def init_db():
                 conn.execute(f"ALTER TABLE agents ADD COLUMN {col} TEXT")
         conn.execute("CREATE TABLE IF NOT EXISTS automation_events ("
                      "key TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+        _carry_over_work_sharing(conn)
         conn.execute("CREATE TABLE IF NOT EXISTS usage_daily ("
                      "agent_id TEXT NOT NULL, day TEXT NOT NULL,"
                      " tokens INTEGER NOT NULL DEFAULT 0,"
@@ -582,7 +616,46 @@ PLANNING_HARNESS = """[기획 하네스 — 막연한 일은 바로 실행하지
 [일감 공유 규칙] 일 시작 전 일감 등록·claim부터 해줘. 일하는 중 heartbeat에는 current_job(일감번호)을 넣고, 끝나면 아웃풋 블록+complete로 공유해줘. 일감 없이 working이면 병목 경고와 알림이 가.
 """
 
+FEEDBACK_LABELS = {"comment": "피드백", "changes": "수정 요청",
+                   "question": "질문", "decompose": "쪼개기 요청",
+                   "output_request": "결과물 요청"}
+OUTPUT_REQUEST_LABEL = FEEDBACK_LABELS["output_request"]
+OUTPUT_REQUEST_TITLE_SUFFIX = "결과물 아웃풋 제출"
+OUTPUT_REQUEST_MARKER = "[결과물 요청 지침]"
+
+
+def output_request_harness_body(job, message):
+    """Harness instructions for a '결과물 요청' follow-up.
+
+    The follow-up asks the assignee to deliver the requested output itself,
+    so it must not carry the decompose/planning harness (#581 item 4)."""
+    jk = job.get("kind") or "task"
+    jid = job["id"]
+    return f"""{OUTPUT_REQUEST_MARKER} 주인이 이 일감의 결과물을 요청했어. 요청한 결과물을 실제로 제출해줘.
+
+[대상] #{jid} [{KIND_LABEL[jk]}] {job['title']}
+[요청 종류] {OUTPUT_REQUEST_LABEL}
+[요청 내용]
+{message}
+
+[결과물 제출 지침]
+1. 요청받은 결과물(파일·링크·영상·문서)을 원래 일감 #{jid}의 아웃풋 블록으로 올려줘: POST /jobs/{jid}/updates {{type:"output",title,body,url}} 또는 파일 업로드 POST /jobs/{jid}/files?name=파일명 (raw body).
+2. 결과물이 아직 준비되지 않았으면 무엇을 준비 중인지·언제 올릴 수 있는지를 원래 일감 #{jid}에 진행 블록(type:"progress", title, body)으로 알려줘.
+3. 이미 올라간 결과물이 요청에 대한 답이면 새로 만들지 말고, 어느 아웃풋이 답인지 원래 일감 #{jid}에 짧게 답해줘.
+4. 결과물을 원래 일감 #{jid}에 올린 뒤 이 후속 일감을 complete하고, result에 제출한 아웃풋의 요약(무엇을·어디에)을 적어줘.
+5. 이 후속 일감은 결과물 제출 전용이야. 하위 일감 등록이나 구조 세팅은 하지 마.
+
+[API] 주소는 배포 환경의 게이트웨이 주소, 인증 Authorization: Bearer <네 토큰>
+- 아웃풋 POST /jobs/{jid}/updates {{type:"output",title,body,url}}
+- 파일 POST /jobs/{jid}/files?name=파일명 (raw body)
+- 진행 POST /jobs/{jid}/updates {{type:"progress",title,body}}
+- 조회 GET /jobs, GET /jobs/{jid} / 피드백 POST /jobs/{{id}}/feedback
+결제·개인정보 입력·외부 연락은 주인 승인 후에만 실행해."""
+
+
 def feedback_harness_body(job, kind, message):
+    if kind == OUTPUT_REQUEST_LABEL:
+        return output_request_harness_body(job, message)
     jk = job.get("kind") or "task"
     child = CHILD_KIND[jk]
     return f"""주인 피드백을 반영해서 이 일감을 수준에 맞게 쪼개고 분업 구조를 세팅해줘.
@@ -639,8 +712,10 @@ def notify_agent(agent_id, text):
 
 
 def spawn_feedback_task(job, author, kind, message, assignee=None):
-    """Turn owner feedback into a decomposition task for the assignee.
-    assignee overrides the job's assignee (takeover when offline)."""
+    """Turn owner feedback into a follow-up task for the assignee.
+    assignee overrides the job's assignee (takeover when offline).
+    '결과물 요청' follow-ups ask for the deliverable itself and get their
+    own title/body/harness instead of the decompose instructions."""
     assignee = assignee or job["to_agent"]
     assignee, _rerouted = workable_assignee(assignee, author)
     takeover = bool(assignee and assignee != job["to_agent"])
@@ -651,13 +726,20 @@ def spawn_feedback_task(job, author, kind, message, assignee=None):
     parent_id = job["parent_id"] if jk == "task" else job["id"]
     if parent_id is None:
         return None
+    is_output_request = kind == OUTPUT_REQUEST_LABEL
+    followup_action = (OUTPUT_REQUEST_TITLE_SUFFIX if is_output_request
+                       else "쪼개기·분업 세팅")
+    acceptance = ("요청한 결과물이 원래 일감의 아웃풋 블록(파일·링크·영상·문서)으로 등록됨"
+                  if is_output_request else
+                  "하위 구조·분업·마감·검수기준이 등록되고 요약이 회신됨")
     existing = find_open_followup(
         job["id"], ("[피드백 반영]", "[이어받기]"), assignee=assignee)
     if existing:
         # Same source + assignee already has an open follow-up: stack
         # the new feedback onto it instead of piling up another job.
+        stack_kind = "재요청" if is_output_request else "추가 피드백"
         post_message(author, assignee,
-                     f"일감 #{job['id']} [{kind}] 추가 피드백: {message}\n"
+                     f"일감 #{job['id']} [{kind}] {stack_kind}: {message}\n"
                      f"기존 후속 일감 #{existing['id']}에 합쳐서 처리해줘.",
                      existing["id"])
         notify_agent(assignee,
@@ -677,25 +759,71 @@ def spawn_feedback_task(job, author, kind, message, assignee=None):
                 "points,acceptance,tf,due_date,source_job_id)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (author, assignee,
-                 f"[{'이어받기' if takeover else '피드백 반영'}] #{job['id']} {job['title'][:80]} 쪼개기·분업 세팅",
+                 f"[{'이어받기' if takeover else '피드백 반영'}] #{job['id']} {job['title'][:80]} {followup_action}",
                  (f"원래 담당({job['to_agent']}) 대신 이어받아 처리해줘.\n\n"
                   if takeover else "")
                  + feedback_harness_body(job, kind, message), "pending",
                  key, ts, ts, parent_id, child_kind, "이번 스프린트", 2,
-                 "하위 구조·분업·마감·검수기준이 등록되고 요약이 회신됨",
+                 acceptance,
                  job.get("tf"), job.get("due_date"), job["id"]))
             new_id = cur.lastrowid
     except Exception:
         return None
     post_message(author, assignee,
                  f"피드백 반영 일감 #{new_id}: #{job['id']} {job['title']} "
-                 f"쪼개기·분업 세팅을 맡아줘.", new_id)
+                 f"{followup_action}을 맡아줘.", new_id)
     notify_agent(assignee,
                  f"[게이트웨이] 일감 #{job['id']}에 {kind}이 달렸어: {message[:200]} "
                  f"피드백 반영 일감 #{new_id}를 claim해서 처리하고, 답변은 원래 "
                  f"일감 #{job['id']}에 실행블록으로 올려줘 "
                  f"(POST /jobs/{job['id']}/updates).")
     return new_id
+
+
+def _is_output_request_feedback(job_id, body):
+    """True for the collab copy of a '결과물 요청' feedback on this job."""
+    return bool(re.match(
+        r"^일감 #%d \[%s\]" % (int(job_id), OUTPUT_REQUEST_LABEL), body or ""))
+
+
+def _is_output_request_followup(job):
+    title = job.get("title") or ""
+    if not title.startswith(("[피드백 반영]", "[이어받기]")):
+        return False
+    return (OUTPUT_REQUEST_TITLE_SUFFIX in title
+            or OUTPUT_REQUEST_MARKER in (job.get("body") or ""))
+
+
+def output_request_state(job_id, feedback, jobs):
+    """Derive '결과물 요청' state from stored messages + follow-up jobs.
+
+    Server-side so a reload/re-render (or another device) shows the same
+    request time and followup_job_id; only confirmed follow-up statuses
+    are reported (pending/claimed/running/done/failed/cancelled or None)."""
+    reqs = [m for m in feedback if _is_output_request_feedback(job_id, m.get("body"))]
+    if not reqs:
+        return None
+    last = reqs[-1]
+    fups = [j for j in jobs
+            if _source_ref(j) == int(job_id) and _is_output_request_followup(j)]
+    fups.sort(key=lambda x: x["id"])
+    fup = fups[-1] if fups else None
+    return {
+        "requested_at": last.get("created_at"),
+        "request_count": len(reqs),
+        "followup_job_id": fup["id"] if fup else None,
+        "followup_status": fup["status"] if fup else None,
+        "followup_assignee": fup["to_agent"] if fup else None,
+    }
+
+
+def output_request_state_for(conn, job_id):
+    fb = [row_dict(r) for r in conn.execute(
+        "SELECT * FROM messages WHERE job_id=? ORDER BY id", (job_id,))]
+    jobs = [row_dict(r) for r in conn.execute(
+        "SELECT id,title,body,status,to_agent,source_job_id,idempotency_key"
+        " FROM jobs")]
+    return output_request_state(job_id, fb, jobs)
 
 
 # -- auto harness: server-enforced rules ----------------------------------
@@ -738,7 +866,8 @@ HARNESS_RULES = [
     ("work_sharing", "일감 없이 일하는 중 경고·알림",
      "일하는 중(working)인데 현재 일감(current_job)이 없으면 "
      "병목 카드에 \"일감 없이 일하는 중\"으로 뜨고, 담당에게 "
-     "일감 등록·claim 요청 알림이 가요. 반복되면 코디네이터에게도 "
+     "일감 등록·claim 요청 알림이 가요. 알림은 마지막에 보낸 뒤 "
+     "6시간이 지나야 다시 가요. 그래도 계속되면 코디네이터에게도 "
      "알려요. 일 시작 전 일감 등록·claim, 끝나면 아웃풋+완료가 "
      "기본 규칙이에요."),
     ("dependency_ready", "선행 완료 시 착수 가능 알림",
@@ -760,10 +889,11 @@ HARNESS_RULES = [
      "결정·블로커가 24시간 넘게 열려 있으면 매일 재알림이 가요. "
      "결정은 주인에게, 블로커는 담당에게 가요."),
     ("decision_cleanup", "해결된 결정·블로커 자동 정리",
-     "일감이 완료·취소·실패하면 열린 의사결정·블로커가 자동 종료되고, "
-     "같은 일감에 새 의사결정이 올라오면 옛 열린 결정은 대체(superseded) "
-     "표시돼 인박스에서 사라져요. 봇과 직접 정해서 후속 결정으로 기록된 "
-     "것도 마찬가지예요. 기록은 남고 상태만 바뀌어요."),
+     "일감이 완료·취소·실패하면 열린 의사결정·블로커가 자동 종료돼요. "
+     "같은 일감에 새 의사결정을 올려도 옛 열린 결정은 자동으로 대체되지 "
+     "않고 둘 다 열린 채로 남아요. 새 결정을 등록할 때 supersedes_id로 "
+     "같은 일감의 열린 결정을 명시한 경우에만 그 결정이 대체(superseded) "
+     "표시돼요. 기록은 남고 상태만 바뀌어요."),
 ]
 
 
@@ -822,6 +952,111 @@ def _event_at(key):
         except sqlite3.Error:
             return None
     return _parse_ts(row[0]) if row else None
+
+
+def _work_sharing_keys(agent_id):
+    return (f"work-sharing:{agent_id}", f"work-sharing-prev:{agent_id}")
+
+
+def _work_sharing_state(agent_id, now, cooldown_h, conn=None):
+    """One rule for the sweep and the insights (issue #9 item 3).
+
+    The ledger holds the last two times this agent was warned
+    (work-sharing:{id} and work-sharing-prev:{id}); nothing depends on
+    a clock bucket any more.
+
+    due      — never warned, or the whole cooldown has run since the
+               last warning. The expiry instant itself counts as due.
+    repeated — the warning that is due now, or the latest one sent,
+               followed the previous one after one cooldown and before
+               two: the agent was warned and did not clear the state.
+               A warning two cooldowns or more after the previous one
+               starts a new episode, not a repeat.
+    """
+    if now.tzinfo is None:
+        now = now.astimezone()
+    if conn is None:
+        with db() as own:
+            return _work_sharing_state(agent_id, now, cooldown_h, own)
+    keys = _work_sharing_keys(agent_id)
+    try:
+        rows = dict(conn.execute(
+            "SELECT key, created_at FROM automation_events"
+            " WHERE key IN (?,?)", keys).fetchall())
+    except sqlite3.Error:
+        rows = {}
+    last, prev = (_parse_ts(rows[k]) if k in rows else None for k in keys)
+    cooldown_s = max(1.0, cooldown_h) * 3600
+    if last is None:
+        return {"due": True, "repeated": False, "last": None}
+    since = (now - last).total_seconds()
+    followed = (prev is not None
+                and (last - prev).total_seconds() < 2 * cooldown_s)
+    return {"due": since >= cooldown_s,
+            "repeated": cooldown_s <= since < 2 * cooldown_s or followed,
+            "last": last}
+
+
+def _claim_work_sharing(agent_id, now, cooldown_h):
+    """Reserve the work-sharing warning for this call and record it.
+
+    Returns (claimed, state as evaluated before the send). False while
+    the cooldown since the last warning is still running. The check and
+    the UPSERT sit in one lock, so a cooldown window is claimed exactly
+    once even when sweeps overlap.
+    """
+    last_key, prev_key = _work_sharing_keys(agent_id)
+    with _lock, db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS automation_events ("
+                     "key TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+        state = _work_sharing_state(agent_id, now, cooldown_h, conn)
+        if not state["due"]:
+            return False, state
+        if state["last"] is None:
+            conn.execute("DELETE FROM automation_events WHERE key=?",
+                         (prev_key,))
+        else:
+            conn.execute(
+                "INSERT INTO automation_events(key, created_at)"
+                " VALUES(?,?) ON CONFLICT(key) DO UPDATE SET"
+                " created_at=excluded.created_at",
+                (prev_key, state["last"].isoformat()))
+        conn.execute(
+            "INSERT INTO automation_events(key, created_at) VALUES(?,?)"
+            " ON CONFLICT(key) DO UPDATE SET created_at=excluded.created_at",
+            (last_key, now.isoformat()))
+    return True, state
+
+
+def _carry_over_work_sharing(conn):
+    """Until #597 every warning sat in its own clock-bucket row
+    (work-sharing:{id}:{bucket}). The newest of them becomes the
+    agent's last warning, so nobody is warned twice around the deploy."""
+    newest = {}
+    for key, created_at in conn.execute(
+            "SELECT key, created_at FROM automation_events"
+            " WHERE key LIKE 'work-sharing:%'").fetchall():
+        m = re.match(r"^work-sharing:(.+):(-?\d+)$", key)
+        if not m:
+            continue
+        stamp = _parse_ts(created_at)
+        if stamp and (m.group(1) not in newest or stamp > newest[m.group(1)]):
+            newest[m.group(1)] = stamp
+    for agent_id, stamp in newest.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO automation_events(key, created_at)"
+            " VALUES(?,?)", (f"work-sharing:{agent_id}", stamp.isoformat()))
+
+
+def _elapsed_text(hours):
+    """A span of hours as people say it: 방금 / N분 / N시간 / N일."""
+    if hours < 1 / 60:
+        return "방금"
+    if hours < 1:
+        return f"{int(hours * 60)}분"
+    if hours < 48:
+        return f"{hours:.1f}".rstrip("0").rstrip(".") + "시간"
+    return f"{int(hours // 24)}일"
 
 
 def _is_auto_job(job):
@@ -1392,27 +1627,65 @@ def _close_open_blocks(conn, job_id, status, resolution):
     return cur.rowcount
 
 
-def _supersede_older_decisions(conn, job_id, keep_id):
-    """A newer decision on the same job replaces older open ones, e.g.
-    settled directly with a bot and recorded as a follow-up decision."""
-    if not _decision_cleanup_enabled():
-        return 0
+def _supersede_target_error(conn, job_id, target_id):
+    """Validate an explicit `supersedes_id` before a new decision is
+    registered. The target must exist, be a decision on the same job and
+    still be open. Returns (http_status, body) on refusal, else None.
+
+    Decisions are never superseded automatically: only a new decision
+    that names `supersedes_id` replaces that one open decision."""
+    target = conn.execute(
+        "SELECT id, job_id, type, status FROM job_updates WHERE id=?",
+        (target_id,)).fetchone()
+    if target is None:
+        return (404, {"error": "supersedes_id not found",
+                      "supersedes_id": target_id})
+    if target["job_id"] != job_id:
+        return (400, {"error": "supersedes_id must be a decision on the same job",
+                      "supersedes_id": target_id})
+    if target["type"] != "decision":
+        return (400, {"error": "supersedes_id must reference a decision",
+                      "supersedes_id": target_id})
+    if target["status"] != "open":
+        return (409, {"error": "decision is no longer open",
+                      "supersedes_id": target_id,
+                      "status": target["status"],
+                      "current_status": target["status"],
+                      "latest_open_decision_id": _latest_open_decision_id(
+                          conn, job_id)})
+    return None
+
+
+def _latest_open_decision_id(conn, job_id):
+    row = conn.execute(
+        "SELECT id FROM job_updates WHERE job_id=? AND type='decision'"
+        " AND status='open' ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    return row["id"] if row else None
+
+
+def _supersede_decision(conn, job_id, target_id, new_id):
+    """Explicit supersede: mark one still-open decision superseded by the
+    newly registered decision `new_id`. The WHERE guard makes the status
+    transition atomic. Returns the number of rows changed (0 when the
+    target stopped being open)."""
     cur = conn.execute(
         "UPDATE job_updates SET status='superseded', resolution=?,"
-        " resolved_at=? WHERE job_id=? AND type='decision'"
-        " AND status='open' AND id<?",
-        (f"후속 의사결정 #{keep_id}로 대체됨", now_iso(), job_id, keep_id))
+        " resolved_at=? WHERE id=? AND job_id=? AND type='decision'"
+        " AND status='open'",
+        (f"의사결정 #{new_id}로 대체됨", now_iso(), target_id, job_id))
     return cur.rowcount
 
 
 def reconcile_open_blocks():
     """Close decision/blocker blocks that can no longer need the owner:
-    their job finished, or a newer decision on the same job replaced
-    them. Only the status changes (resolved/superseded); the record and
-    its resolution note stay for audit."""
+    their job finished. Open decisions on a live job stay open (several
+    questions on one job can wait together); only an explicit
+    supersedes_id on a new decision replaces one. Only the status
+    changes (resolved/superseded); the record and its resolution note
+    stay for audit."""
     if not _decision_cleanup_enabled():
         return {"closed": 0, "superseded": 0}
-    closed = superseded = 0
+    closed = 0
     with _lock, db() as conn:
         rows = conn.execute(
             "SELECT u.id, u.job_id, j.status AS job_status"
@@ -1430,12 +1703,7 @@ def reconcile_open_blocks():
                      f"일감 #{r['job_id']} {r['job_status']}로 자동 종료",
                      now_iso(), r["id"]))
                 closed += cur.rowcount
-        latest = dict(conn.execute(
-            "SELECT job_id, MAX(id) FROM job_updates"
-            " WHERE type='decision' GROUP BY job_id").fetchall())
-        for job_id, keep_id in latest.items():
-            superseded += _supersede_older_decisions(conn, job_id, keep_id)
-    return {"closed": closed, "superseded": superseded}
+    return {"closed": closed, "superseded": 0}
 
 
 def _held_or_blocked(job, by_id, held_ids):
@@ -1516,24 +1784,24 @@ def run_automation(now=None):
             ("pending", "claimed", "running")]
     held_ids = {u["job_id"] for u in updates if u["type"] == "decision"}
     # 0) work sharing: working with no current job -> warn the agent,
-    # escalate to the coordinator when it repeats next cooldown bucket
+    # again once the cooldown since the last warning has run out; the
+    # coordinator hears about it when it is a repeat
     if cfg["rules"].get("work_sharing", True):
         cooldown = max(1.0, cfg.get("work_sharing_cooldown_hours", 6))
-        bucket = int(now.timestamp() // (cooldown * 3600))
         for a in sorted(agents, key=lambda x: x["id"]):
             if not working_without_job(a, now, by_id):
                 continue
-            key = f"work-sharing:{a['id']}:{bucket}"
-            if _event_at(key) is not None:
+            if not _work_sharing_state(a["id"], now, cooldown)["due"]:
                 continue
             if not budget():
                 break
-            if not _claim_event(key):
+            claimed, state = _claim_work_sharing(a["id"], now, cooldown)
+            if not claimed:
+                actions[0] -= 1
                 continue
             _auto_message(a["id"], WORK_SHARING_MESSAGE)
             summary["work_sharing_warned"] += 1
-            repeated = _event_at(
-                f"work-sharing:{a['id']}:{bucket - 1}") is not None
+            repeated = state["repeated"]
             if repeated and coord and coord != a["id"]:
                 _auto_message(
                     coord,
@@ -1999,7 +2267,6 @@ def compute_insights():
     if harness_config()["rules"].get("work_sharing", True):
         cooldown = max(1.0, harness_config().get(
             "work_sharing_cooldown_hours", 6))
-        bucket = int(now.timestamp() // (cooldown * 3600))
         for a in sorted(agents, key=lambda x: x["id"]):
             if not working_without_job(a, now, by_id):
                 continue
@@ -2010,19 +2277,39 @@ def compute_insights():
             pending_n = sum(1 for j in live
                             if j["to_agent"] == a["id"]
                             and j["status"] == "pending")
-            repeated = _event_at(
-                f"work-sharing:{a['id']}:{bucket - 1}") is not None
+            # the sweep's own ledger: when the next warning is due and
+            # whether this is a repeat (same rule, _work_sharing_state)
+            state = _work_sharing_state(a["id"], now, cooldown)
+            repeated = state["repeated"]
+            last = state["last"]
+            if last is None:
+                note = "아직 알림을 보내지 않았어요."
+            else:
+                ago = (now - last).total_seconds() / 3600
+                note = ("알림을 방금 보냈어요." if ago < 1 / 60 else
+                        f"알림을 보낸 지 {_elapsed_text(ago)} 지났어요.")
+                if state["due"]:
+                    note += " 다음 알림이 예정돼 있어요."
+                elif cooldown - ago < 1 / 60:
+                    note += " 다음 알림이 곧 가요."
+                else:
+                    note += (f" 다음 알림은 "
+                             f"{_elapsed_text(cooldown - ago)} 뒤예요.")
+                if repeated:
+                    note += " 반복 경고예요."
             add("working_without_job", 4 if repeated else 3,
                 f"⚠️ 일감 없이 일하는 중: {a['name']}",
                 f"{a['name']}가 일하는 중인데 현재 일감이 없어요. "
                 f"진행 중으로 잡힌 일감 {running_n}건, 대기 {pending_n}건"
-                "이 있지만 지금 뭘 하는지 공유가 안 돼요."
-                + (" 반복 경고예요." if repeated else ""),
+                "이 있지만 지금 뭘 하는지 공유가 안 돼요. " + note,
                 "하던 일을 일감으로 등록하거나 기존 일감을 claim하고, "
                 "heartbeat에 current_job을 넣어 공유하게 해주세요. "
-                "자동 알림도 보냈어요.",
+                + ("자동 알림도 보냈어요." if last else "자동 알림이 곧 가요."),
                 agent=a["id"], count=1, running_jobs=running_n,
-                pending_jobs=pending_n, repeated=repeated)
+                pending_jobs=pending_n, repeated=repeated,
+                last_warned_at=last.isoformat() if last else None,
+                next_warn_at=(last + timedelta(hours=cooldown)).isoformat()
+                if last else None)
     # offline/error agents with pending work: suggest reassignment to
     # an idle agent. Suggestion only — the owner clicks to move jobs.
     offline_agents = 0
@@ -2586,19 +2873,25 @@ def export_obsidian_zip(jobs):
 # Mobile browsers/PWAs cannot attach Bearer tokens to plain navigations or
 # downloads, and blob: downloads are unreliable there. A signed session
 # cookie lets direct links (file download, proxied local services) work.
-SESSION_SECRET_PATH = BASE / ".session-secret"
+SESSION_SECRET_PATH = None  # None = resolve under _data_dir() at call time
+
+
+def _session_secret_path():
+    return SESSION_SECRET_PATH if SESSION_SECRET_PATH is not None else (_data_dir() / ".session-secret")
 PROXY_SERVICES = {18188: ("127.0.0.1", 18188)}  # allowlist: ComfyUI
 
 def _session_secret():
+    path = _session_secret_path()
     try:
-        return SESSION_SECRET_PATH.read_bytes().strip()
+        return path.read_bytes().strip()
     except OSError:
         secret = secrets.token_bytes(32)
         try:
-            fd = os.open(SESSION_SECRET_PATH,
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path,
                          os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            return SESSION_SECRET_PATH.read_bytes().strip()
+            return path.read_bytes().strip()
         with os.fdopen(fd, "wb") as fh:
             fh.write(secret)
         return secret
@@ -3567,6 +3860,9 @@ class Handler(BaseHTTPRequestHandler):
                             "SELECT * FROM job_updates WHERE job_id=?"
                             " ORDER BY id", (job["id"],))]
                     return self.send_json(200, {"updates": rows})
+                with db() as conn:
+                    job["output_request"] = output_request_state_for(
+                        conn, job["id"])
                 return self.send_json(200, {"job": job})
             if path == "/search":
                 types = [t.strip() for t in
@@ -3624,6 +3920,12 @@ class Handler(BaseHTTPRequestHandler):
                     up.setdefault(u["job_id"], []).append(row_dict(u))
                 for r in rows:
                     r["updates"] = up.get(r["id"], [])
+                all_jobs = [row_dict(x) for x in conn.execute(
+                    "SELECT id,title,body,status,to_agent,source_job_id,"
+                    "idempotency_key FROM jobs")]
+                for r in rows:
+                    r["output_request"] = output_request_state(
+                        r["id"], r["feedback"], all_jobs)
         self.send_json(200, {"jobs": rows})
 
     def list_messages(self, qs, agent):
@@ -4142,14 +4444,48 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "title/body/url required"})
         if utype == "output" and not url and not text:
             return self.send_json(400, {"error": "output needs url or body"})
+        supersedes_id = body.get("supersedes_id")
+        if supersedes_id is not None and supersedes_id != "":
+            if isinstance(supersedes_id, bool) or not isinstance(
+                    supersedes_id, (int, str)):
+                return self.send_json(400, {"error": "supersedes_id must be an integer"})
+            try:
+                supersedes_id = int(supersedes_id)
+            except (TypeError, ValueError):
+                return self.send_json(400, {"error": "supersedes_id must be an integer"})
+            if supersedes_id <= 0:
+                return self.send_json(400, {"error": "supersedes_id must be positive"})
+            if utype != "decision":
+                return self.send_json(400, {"error": "supersedes_id is only allowed for decision updates"})
+        else:
+            supersedes_id = None
         with _lock, db() as conn:
+            if supersedes_id is not None:
+                refused = _supersede_target_error(conn, job_id, supersedes_id)
+                if refused is not None:
+                    return self.send_json(refused[0], refused[1])
             cur = conn.execute(
                 "INSERT INTO job_updates(job_id,agent,type,title,body,url,"
                 "created_at) VALUES(?,?,?,?,?,?,?)",
                 (job_id, agent, utype, title[:300], text[:20000], url, now_iso()))
             uid = cur.lastrowid
-            superseded = (_supersede_older_decisions(conn, job_id, uid)
-                          if utype == "decision" else 0)
+            # Decisions never auto-supersede older ones. Only an explicit
+            # supersedes_id replaces that one decision (same job, decision,
+            # still open).
+            superseded = 0
+            if supersedes_id is not None:
+                superseded = _supersede_decision(conn, job_id, supersedes_id, uid)
+                if superseded == 0:
+                    conn.rollback()
+                    current = conn.execute(
+                        "SELECT status FROM job_updates WHERE id=?",
+                        (supersedes_id,)).fetchone()
+                    return self.send_json(409, {
+                        "error": "decision is no longer open",
+                        "supersedes_id": supersedes_id,
+                        "status": current["status"] if current else None,
+                        "latest_open_decision_id": _latest_open_decision_id(
+                            conn, job_id)})
             if utype in ("decision", "blocker") and job["status"] in TERMINAL_JOB_STATUSES:
                 _close_open_blocks(
                     conn, job_id,
@@ -4182,8 +4518,11 @@ class Handler(BaseHTTPRequestHandler):
             notify_agent("owner",
                          f"[인박스] {label} — 일감 #{job_id} {job['title']}: "
                          f"{title or text[:120]}")
-        return self.send_json(201, {"update_id": uid, "type": utype,
-                                    "superseded_decisions": superseded})
+        result = {"update_id": uid, "type": utype,
+                  "superseded_decisions": superseded}
+        if supersedes_id is not None:
+            result["supersedes_id"] = supersedes_id
+        return self.send_json(201, result)
 
     def resolve_update(self, agent, update_id, body):
         with db() as conn:
@@ -4198,13 +4537,29 @@ class Handler(BaseHTTPRequestHandler):
         if row["type"] == "decision" and agent not in (
                 "owner", job["from_agent"]):
             return self.send_json(403, {"error": "decision is for owner/creator"})
+        note = str(body.get("note", ""))[:4000]
+        # Atomic transition: only an open block can be resolved. A late or
+        # duplicate click changes 0 rows -> 409 with the current state, and
+        # no message/touch side effects run. Resolving a decision never
+        # supersedes any other decision.
         with _lock, db() as conn:
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE job_updates SET status=?, resolution=?, resolved_at=?"
-                " WHERE id=?",
-                (status, str(body.get("note", ""))[:4000], now_iso(), update_id))
-            if row["type"] == "decision":
-                _supersede_older_decisions(conn, job["id"], update_id)
+                " WHERE id=? AND status='open'",
+                (status, note, now_iso(), update_id))
+            if cur.rowcount == 0:
+                cur_row = conn.execute(
+                    "SELECT status FROM job_updates WHERE id=?",
+                    (update_id,)).fetchone()
+                current = cur_row["status"] if cur_row else None
+                return self.send_json(409, {
+                    "error": f"{row['type']} is no longer open",
+                    "update_id": update_id,
+                    "type": row["type"],
+                    "status": current,
+                    "current_status": current,
+                    "latest_open_decision_id": _latest_open_decision_id(
+                        conn, job["id"])})
             open_blockers = conn.execute(
                 "SELECT COUNT(*) FROM job_updates WHERE job_id=? AND"
                 " type='blocker' AND status='open'", (job["id"],)).fetchone()[0]
@@ -4226,9 +4581,10 @@ class Handler(BaseHTTPRequestHandler):
         name = Path(qs.get("name", ["file"])[0]).name[:120] or "file"
         title = qs.get("title", [name])[0][:300]
         data = self.rfile.read(length)
-        folder = BASE / "files" / str(job_id)
+        data_root = _data_dir()
+        folder = data_root / "files" / str(job_id)
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for private_dir in (BASE / "files", folder):
+        for private_dir in (data_root / "files", folder):
             try:
                 private_dir.chmod(0o700)
             except OSError:
@@ -4248,7 +4604,7 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO job_updates(job_id,agent,type,title,body,file_name,"
                 "file_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (job_id, agent, "output", title, f"파일 업로드 ({len(data)} bytes)",
-                 dest.name, str(dest.relative_to(BASE)), now_iso()))
+                 dest.name, str(dest.relative_to(data_root)), now_iso()))
             uid = cur.lastrowid
         post_message(agent, job["from_agent"] if agent != job["from_agent"]
                      else job["to_agent"],
@@ -4274,8 +4630,8 @@ class Handler(BaseHTTPRequestHandler):
                 " ORDER BY u.id DESC LIMIT 500")]
         out = []
         for r in rows:
-            path = (BASE / r["file_path"]).resolve()
-            if BASE.resolve() not in path.parents:
+            path = _resolve_stored_file(r["file_path"])
+            if path is None:
                 continue
             ext = path.suffix.lower()
             fkind = next((k for k, v in exts.items() if ext in v), "etc")
@@ -4301,8 +4657,8 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM job_updates WHERE id=?", (update_id,)).fetchone())
         if row is None or not row.get("file_path"):
             return self.send_json(404, {"error": "file not found"})
-        path = (BASE / row["file_path"]).resolve()
-        if BASE.resolve() not in path.parents or not path.exists():
+        path = _resolve_stored_file(row["file_path"])
+        if path is None or not path.exists():
             return self.send_json(404, {"error": "file not found"})
         import mimetypes, urllib.parse
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -5118,8 +5474,7 @@ class Handler(BaseHTTPRequestHandler):
             if not message:
                 return self.send_json(400, {"error": "message required"})
             kind = body.get("kind", "comment")
-            label = {"comment": "피드백", "changes": "수정 요청",
-                     "question": "질문", "decompose": "쪼개기 요청"}.get(kind, "피드백")
+            label = FEEDBACK_LABELS.get(kind, "피드백")
             chosen = body.get("to_agent") or None
             if chosen and not known_agent(chosen):
                 return self.send_json(400, {"error": f"unknown to_agent: {chosen}"})
@@ -5144,10 +5499,14 @@ class Handler(BaseHTTPRequestHandler):
                 touch_agent(job["to_agent"], status="idle", current_job=None)
             else:
                 job = get_job(job_id)
+                with db() as conn:
+                    req_state = output_request_state_for(conn, job_id)
                 return self.send_json(200, {"job": job, "feedback": label,
+                                            "kind": kind,
                                             "followup_job_id": followup_id,
                                             "rerouted_from": rerouted_from,
-                                            "followup_assignee": chosen or job["to_agent"]})
+                                            "followup_assignee": chosen or job["to_agent"],
+                                            "output_request": req_state})
         elif action == "cancel":
             # Coordinator may clean up instruction jobs stranded on a
             # non-working (display-only) agent.
