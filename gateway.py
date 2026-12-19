@@ -29,6 +29,39 @@ from urllib.parse import parse_qs, urlparse
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("GW_DB", BASE / "gateway.db"))
 TOKENS_PATH = Path(os.environ.get("GW_TOKENS_FILE", BASE / "tokens.json"))
+
+
+def _data_dir():
+    """Directory for mutable runtime state (files/, .session-secret).
+    Uses GW_DATA_DIR when set, otherwise DB_PATH.parent so containerized runs
+    (/data/gateway.db) write inside the writable volume while local installs
+    (BASE/gateway.db) keep the exact same directory layout."""
+    override = os.environ.get("GW_DATA_DIR")
+    return Path(override) if override else DB_PATH.parent
+
+
+def _resolve_stored_file(rel_path):
+    """Resolve an uploaded file path safely under _data_dir() (falling back to
+    BASE for legacy records), preventing directory traversal."""
+    if not rel_path:
+        return None
+    rel = Path(rel_path)
+    if rel.is_absolute():
+        return None
+    roots = [_data_dir().resolve()]
+    base_resolved = BASE.resolve()
+    if base_resolved not in roots:
+        roots.append(base_resolved)
+    fallback = None
+    for root in roots:
+        candidate = (root / rel).resolve()
+        if root not in candidate.parents:
+            continue
+        if candidate.exists():
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
 PORT = int(os.environ.get("GW_PORT", "8787"))
 BINDS = [b.strip() for b in os.environ.get("GW_BIND", "127.0.0.1").split(",") if b.strip()]
 DEMO = os.environ.get("GW_DEMO") == "1"  # read-only sample data, no auth
@@ -2407,16 +2440,22 @@ def enrich_agents(rows):
 # sliding renewal via POST /session) so the owner stays logged in on a
 # public-address device even if localStorage is cleared. The Bearer
 # token still works for agents and API clients.
-SESSION_SECRET_PATH = BASE / ".session-secret"
+SESSION_SECRET_PATH = None
+
+
+def _session_secret_path():
+    return SESSION_SECRET_PATH if SESSION_SECRET_PATH is not None else (_data_dir() / ".session-secret")
 
 
 def _session_secret():
+    path = _session_secret_path()
     try:
-        return SESSION_SECRET_PATH.read_bytes().strip()
+        return path.read_bytes().strip()
     except OSError:
+        path.parent.mkdir(parents=True, exist_ok=True)
         secret = secrets.token_bytes(32)
-        SESSION_SECRET_PATH.write_bytes(secret)
-        SESSION_SECRET_PATH.chmod(0o600)
+        path.write_bytes(secret)
+        path.chmod(0o600)
         return secret
 
 
@@ -3113,7 +3152,8 @@ class Handler(BaseHTTPRequestHandler):
         name = Path(qs.get("name", ["file"])[0]).name[:120] or "file"
         title = qs.get("title", [name])[0][:300]
         data = self.rfile.read(length)
-        folder = BASE / "files" / str(job_id)
+        data_root = _data_dir()
+        folder = data_root / "files" / str(job_id)
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / name
         if dest.exists():
@@ -3124,7 +3164,7 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO job_updates(job_id,agent,type,title,body,file_name,"
                 "file_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (job_id, agent, "output", title, f"파일 업로드 ({len(data)} bytes)",
-                 dest.name, str(dest.relative_to(BASE)), now_iso()))
+                 dest.name, str(dest.relative_to(data_root)), now_iso()))
             uid = cur.lastrowid
         post_message(agent, job["from_agent"] if agent != job["from_agent"]
                      else job["to_agent"],
@@ -3150,8 +3190,8 @@ class Handler(BaseHTTPRequestHandler):
                 " ORDER BY u.id DESC LIMIT 500")]
         out = []
         for r in rows:
-            path = (BASE / r["file_path"]).resolve()
-            if BASE.resolve() not in path.parents:
+            path = _resolve_stored_file(r["file_path"])
+            if path is None:
                 continue
             ext = path.suffix.lower()
             fkind = next((k for k, v in exts.items() if ext in v), "etc")
@@ -3177,8 +3217,8 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM job_updates WHERE id=?", (update_id,)).fetchone())
         if row is None or not row.get("file_path"):
             return self.send_json(404, {"error": "file not found"})
-        path = (BASE / row["file_path"]).resolve()
-        if BASE.resolve() not in path.parents or not path.exists():
+        path = _resolve_stored_file(row["file_path"])
+        if path is None or not path.exists():
             return self.send_json(404, {"error": "file not found"})
         import mimetypes, urllib.parse
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"

@@ -1,0 +1,214 @@
+name: Release
+
+# Upstream-only build & release workflow.
+# Runs on version tags (v*) in aieeiee/pocketcrew or via manual workflow_dispatch.
+# Pull requests and forks never publish images or releases.
+#
+# Optional repository settings in aieeiee/pocketcrew for signed Android APK releases:
+#   - Secret ANDROID_KEYSTORE_BASE64 : base64-encoded JKS keystore
+#   - Secret ANDROID_KEYSTORE_PASS   : keystore & key password (alias: workingai)
+#   - Var    ANDROID_START_URL       : dashboard URL injected into MainActivity.java
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_docker:
+        description: "Build and push multi-arch Docker image to GHCR"
+        type: boolean
+        default: true
+      build_android:
+        description: "Build signed Android APK (requires ANDROID_KEYSTORE_BASE64 & ANDROID_KEYSTORE_PASS secrets)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Release test gate
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'aieeiee/pocketcrew'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit and smoke tests
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 tests/smoke_test.py
+
+  docker-release:
+    name: Publish Docker image to GHCR
+    needs: verify
+    if: github.event_name == 'push' || inputs.publish_docker == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  android-release:
+    name: Build signed Android APK
+    needs: verify
+    if: github.event_name == 'push' || inputs.build_android == true
+    runs-on: ubuntu-latest
+    outputs:
+      has_apk: ${{ steps.signcheck.outputs.has_apk }}
+    steps:
+      - name: Check signing secrets
+        id: signcheck
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            echo "has_apk=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASS not configured; skipping signed APK build."
+            echo "has_apk=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.signcheck.outputs.has_apk == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.signcheck.outputs.has_apk == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK platform 34 and build-tools 34.0.0
+        if: steps.signcheck.outputs.has_apk == 'true'
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Configure START_URL and signing keystore
+        if: steps.signcheck.outputs.has_apk == 'true'
+        env:
+          START_URL: ${{ vars.ANDROID_START_URL }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$START_URL" ]; then
+            python3 - "$START_URL" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path("android/src/kr/example/workingai/MainActivity.java")
+          src = p.read_text(encoding="utf-8")
+          target = 'private static final String START_URL = "https://example.com/dashboard";'
+          assert target in src, "START_URL placeholder not found"
+          p.write_text(
+              src.replace(target, f'private static final String START_URL = "{sys.argv[1]}";', 1),
+              encoding="utf-8",
+          )
+          PY
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/keystore.jks
+          printf '%s' "$KEYSTORE_PASS" > android/keystore.pass
+          chmod 600 android/keystore.jks android/keystore.pass
+
+      - name: Build and verify signed APK
+        if: steps.signcheck.outputs.has_apk == 'true'
+        run: |
+          bash android/build.sh
+          sha256sum android/pocketcrew.apk > android/pocketcrew.apk.sha256
+
+      - name: Upload APK artifact
+        if: steps.signcheck.outputs.has_apk == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketcrew-apk
+          path: |
+            android/pocketcrew.apk
+            android/pocketcrew.apk.sha256
+          retention-days: 14
+
+      - name: Wipe keystore material
+        if: always()
+        run: rm -f android/keystore.jks android/keystore.pass
+
+  github-release:
+    name: Create GitHub Release
+    needs: [verify, docker-release, android-release]
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'aieeiee/pocketcrew'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download APK artifact
+        if: needs.android-release.outputs.has_apk == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pocketcrew-apk
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]'):${TAG#v}"
+          NOTES="Docker image: \`docker pull ${IMAGE}\`"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ -d release-assets ]; then
+              gh release upload "$TAG" release-assets/* --clobber
+            fi
+          else
+            if [ -d release-assets ]; then
+              gh release create "$TAG" release-assets/* \
+                --title "$TAG" \
+                --notes "$NOTES" \
+                --generate-notes
+            else
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --notes "$NOTES" \
+                --generate-notes
+            fi
+          fi

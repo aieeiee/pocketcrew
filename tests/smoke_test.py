@@ -3,7 +3,6 @@
 health, job creation, execution blocks, and the completion gate."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -165,7 +164,6 @@ def main():
         finally:
             proc.terminate()
             proc.wait(timeout=10)
-            shutil.rmtree(ROOT / "files", ignore_errors=True)
 
 
 def demo_test():

@@ -1,0 +1,169 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Syntax and CLI checks
+        run: |
+          python3 -m py_compile \
+            gateway.py templates.py gwctl.py backup-db.py make-icons.py \
+            examples/seed.py scripts/agent-heartbeat.py scripts/harness-watchdog.py \
+            tests/*.py
+          bash -n run.sh install.sh android/build.sh
+          python3 gwctl.py --help >/dev/null
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run gateway smoke and demo tests
+        run: python3 tests/smoke_test.py
+
+  docker:
+    name: Docker build & runtime smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image (no push)
+        run: docker build -t pocketcrew:ci .
+
+      - name: Smoke test container startup, PWA assets, session, and file upload
+        run: |
+          docker run -d --name pocketcrew-ci \
+            -p 127.0.0.1:18787:8787 \
+            -e GW_OWNER_CIDRS= \
+            pocketcrew:ci
+
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import time
+          import urllib.request
+
+          base = "http://127.0.0.1:18787"
+          for _ in range(50):
+              try:
+                  with urllib.request.urlopen(base + "/health", timeout=3) as r:
+                      if r.status == 200 and json.loads(r.read()).get("ok"):
+                          break
+              except Exception:
+                  time.sleep(0.2)
+          else:
+              raise SystemExit("container gateway did not become healthy")
+
+          for path in ("/dashboard", "/manifest.webmanifest", "/sw.js",
+                       "/icon-192.png", "/icon-512.png"):
+              with urllib.request.urlopen(base + path, timeout=5) as r:
+                  assert r.status == 200 and len(r.read()) > 0, path
+
+          raw_tokens = subprocess.check_output(
+              ["docker", "exec", "pocketcrew-ci", "cat", "/data/tokens.json"],
+              text=True,
+          )
+          owner_token = json.loads(raw_tokens)["owner"]
+          headers = {
+              "Authorization": f"Bearer {owner_token}",
+              "Content-Type": "application/json",
+          }
+
+          # Verify /session writes .session-secret inside writable /data volume
+          req = urllib.request.Request(
+              base + "/session", method="POST", data=b"{}", headers=headers
+          )
+          with urllib.request.urlopen(req, timeout=5) as r:
+              assert r.status == 200
+              assert "gw_session=" in (r.headers.get("Set-Cookie") or "")
+
+          # Verify file upload/download persists under /data/files as USER gateway
+          req = urllib.request.Request(
+              base + "/jobs",
+              method="POST",
+              data=json.dumps({
+                  "to_agent": "coordinator",
+                  "kind": "goal",
+                  "title": "docker ci goal",
+                  "acceptance": "upload works",
+              }).encode(),
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=5) as r:
+              job_id = json.loads(r.read())["job"]["id"]
+
+          req = urllib.request.Request(
+              f"{base}/jobs/{job_id}/files?name=ci.txt",
+              method="POST",
+              data=b"docker-ci-ok",
+              headers={"Authorization": f"Bearer {owner_token}"},
+          )
+          with urllib.request.urlopen(req, timeout=5) as r:
+              assert r.status == 201
+              file_uid = json.loads(r.read())["update_id"]
+
+          req = urllib.request.Request(
+              f"{base}/files/{file_uid}",
+              headers={"Authorization": f"Bearer {owner_token}"},
+          )
+          with urllib.request.urlopen(req, timeout=5) as r:
+              assert r.status == 200 and r.read() == b"docker-ci-ok"
+
+          print("docker runtime smoke OK")
+          PY
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs pocketcrew-ci || true
+
+      - name: Cleanup container
+        if: always()
+        run: docker rm -f pocketcrew-ci || true
+
+  android:
+    name: Android APK build check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK platform 34 and build-tools 34.0.0
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under ANDROID_HOME=${ANDROID_HOME:-unset}" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build and verify APK (no release/deploy)
+        run: |
+          bash android/build.sh
+          test -s android/pocketcrew.apk
