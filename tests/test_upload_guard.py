@@ -2,6 +2,8 @@
 chunked upload path (#793, follow-up to #779/#780 HOLD)."""
 import json
 import os
+import re
+import socket
 import tempfile
 import threading
 import time
@@ -463,6 +465,238 @@ class UploadGuardTest(unittest.TestCase):
             code, _, raw = self._req(
                 f"/jobs/{job}/uploads/{uid}/cancel", method="POST", body={})
             self.assertEqual(code, 404, raw)
+
+    # -- 3b. transfer deadline during the socket read (#797) -------------
+    def _open_slow_upload(self, path, total, send_first=b"",
+                          token="tok-owner"):
+        """Raw socket POST whose body is only partly sent (or stalled)."""
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        head = (
+            f"POST {path} HTTP/1.0\r\n"
+            f"Host: 127.0.0.1\r\n"
+            f"Authorization: Bearer {token}\r\n"
+            f"Content-Type: application/octet-stream\r\n"
+            f"Content-Length: {total}\r\n\r\n").encode()
+        s.sendall(head + send_first)
+        return s
+
+    def _read_response(self, s, timeout=10):
+        s.settimeout(timeout)
+        buf = b""
+        while True:
+            try:
+                part = s.recv(65536)
+            except socket.timeout:
+                break
+            if not part:
+                break
+            buf += part
+            if b"\r\n\r\n" in buf:
+                head, _, body = buf.partition(b"\r\n\r\n")
+                m = re.search(rb"Content-Length: (\d+)", head, re.I)
+                if m and len(body) >= int(m.group(1)):
+                    break
+        head, _, body = buf.partition(b"\r\n\r\n")
+        status = int(head.split(b" ", 2)[1])
+        return status, json.loads(body) if body else None
+
+    def test_single_upload_request_deadline_stops_blocked_client_and_releases(self):
+        job = self._job()
+        with patch.object(gateway, "UPLOAD_REQUEST_TIMEOUT", 0.4), \
+                patch.object(gateway, "UPLOAD_SOCKET_READ_TIMEOUT", 10), \
+                patch.object(gateway, "UPLOAD_MAX_CONCURRENT_WRITES", 1), \
+                patch.object(gateway, "UPLOAD_DISK_RESERVE_BYTES", 0):
+            started = time.monotonic()
+            s = self._open_slow_upload(
+                f"/jobs/{job}/files?name=blocked.bin", 1000, b"x" * 10)
+            try:
+                status, err = self._read_response(s)
+            finally:
+                s.close()
+            elapsed = time.monotonic() - started
+            self.assertEqual(status, 408, err)
+            self.assertEqual(err["reason"], "request_timeout")
+            self.assertEqual(err["size"], 1000)
+            self.assertLess(elapsed, 3.0)
+            # write slot, single-upload budget and .part all released
+            self.assertEqual(gateway._active_upload_writes, 0)
+            self.assertEqual(gateway._single_upload_bytes(), 0)
+            self.assertEqual(list(self._part_dir().glob("*.part")), [])
+            self.assertFalse((self.data_dir / "files" / str(job)
+                              / "blocked.bin").exists())
+            # the next upload succeeds immediately (slot 1 of 1 free)
+            code, raw = self._raw_post(
+                f"/jobs/{job}/files?name=after.bin", b"ok")
+            self.assertEqual(code, 201, raw)
+
+    def test_single_upload_slow_trickle_stops_at_request_deadline(self):
+        job = self._job()
+        stop = threading.Event()
+        with patch.object(gateway, "UPLOAD_REQUEST_TIMEOUT", 0.6), \
+                patch.object(gateway, "UPLOAD_SOCKET_READ_TIMEOUT", 10), \
+                patch.object(gateway, "UPLOAD_DISK_RESERVE_BYTES", 0):
+            s = self._open_slow_upload(
+                f"/jobs/{job}/files?name=trickle.bin", 1000, b"a")
+            def trickle():
+                try:
+                    while not stop.is_set():
+                        s.sendall(b"b")
+                        time.sleep(0.03)
+                except OSError:
+                    pass
+            t = threading.Thread(target=trickle, daemon=True)
+            t.start()
+            try:
+                started = time.monotonic()
+                status, err = self._read_response(s)
+                elapsed = time.monotonic() - started
+            finally:
+                stop.set()
+                t.join(2)
+                s.close()
+            self.assertEqual(status, 408, err)
+            self.assertEqual(err["reason"], "request_timeout")
+            # bytes kept arriving (~33 B/s), so only the deadline could stop
+            # the read well before the 1000-byte body was complete
+            self.assertLess(elapsed, 3.0)
+            self.assertEqual(gateway._active_upload_writes, 0)
+            self.assertEqual(gateway._single_upload_bytes(), 0)
+            self.assertEqual(list(self._part_dir().glob("*.part")), [])
+
+    def test_single_upload_socket_idle_timeout_releases_resources(self):
+        job = self._job()
+        with patch.object(gateway, "UPLOAD_REQUEST_TIMEOUT", 30), \
+                patch.object(gateway, "UPLOAD_SOCKET_READ_TIMEOUT", 0.3), \
+                patch.object(gateway, "UPLOAD_DISK_RESERVE_BYTES", 0):
+            started = time.monotonic()
+            s = self._open_slow_upload(
+                f"/jobs/{job}/files?name=idle.bin", 1000, b"xx")
+            try:
+                status, err = self._read_response(s)
+            finally:
+                s.close()
+            elapsed = time.monotonic() - started
+            self.assertEqual(status, 408, err)
+            self.assertEqual(err["reason"], "socket_idle_timeout")
+            self.assertLess(elapsed, 3.0)
+            self.assertEqual(gateway._active_upload_writes, 0)
+            self.assertEqual(gateway._single_upload_bytes(), 0)
+            self.assertEqual(list(self._part_dir().glob("*.part")), [])
+
+    def test_chunk_session_absolute_expiry_during_transfer_frees_all_resources(self):
+        job = self._job()
+        with patch.object(gateway, "UPLOAD_CHUNK_BYTES", 100), \
+                patch.object(gateway, "UPLOAD_MAX_ACTIVE_BYTES", 100), \
+                patch.object(gateway, "UPLOAD_DISK_RESERVE_BYTES", 0), \
+                patch.object(gateway, "_free_disk_bytes",
+                             return_value=10 ** 12), \
+                patch.object(gateway, "UPLOAD_SESSION_TTL", 10.0), \
+                patch.object(gateway, "UPLOAD_SESSION_IDLE_TTL", 1000), \
+                patch.object(gateway, "UPLOAD_REQUEST_TIMEOUT", 60), \
+                patch.object(gateway, "UPLOAD_SOCKET_READ_TIMEOUT", 30), \
+                patch.object(gateway, "UPLOAD_MAX_CONCURRENT_WRITES", 1):
+            code, _, raw = self._init(job, size=100, name="expiring.bin")
+            self.assertEqual(code, 201, raw)
+            uid = json.loads(raw)["upload_id"]
+            part = self._part_dir() / f"{uid}.part"
+            self.assertTrue(part.exists())
+            # created ~9.5s ago against a 10s absolute TTL: it expires
+            # ~0.5s into the stalled chunk read
+            created = (datetime.now(timezone.utc) - timedelta(seconds=9.5)
+                       ).isoformat()
+            with gateway.db() as conn:
+                conn.execute(
+                    "UPDATE upload_sessions SET created_at=?, updated_at=? "
+                    "WHERE upload_id=?", (created, _ago(0), uid))
+            s = self._open_slow_upload(
+                f"/jobs/{job}/uploads/{uid}?offset=0", 100, b"x" * 10)
+            try:
+                started = time.monotonic()
+                status, err = self._read_response(s)
+                elapsed = time.monotonic() - started
+            finally:
+                s.close()
+            self.assertEqual(status, 410, err)
+            self.assertEqual(err["reason"], "max_age")
+            self.assertTrue(err.get("session_cleaned"))
+            self.assertLess(elapsed, 5.0)
+            # session row (reserved bytes), .part, lock and write slot freed
+            self.assertEqual(self._session_rows(), [])
+            self.assertFalse(part.exists())
+            stats = gateway._upload_active_stats()
+            self.assertEqual(stats["count"], 0)
+            self.assertEqual(stats["reserved_bytes"], 0)
+            self.assertEqual(gateway._active_upload_writes, 0)
+            with gateway._upload_locks_guard:
+                self.assertNotIn(uid, gateway._upload_locks)
+            # budget is exactly 100 bytes: success now proves nothing leaked
+            code, _, raw = self._init(job, size=100, name="next.bin")
+            self.assertEqual(code, 201, raw)
+            uid2 = json.loads(raw)["upload_id"]
+            code, raw = self._raw_post(
+                f"/jobs/{job}/uploads/{uid2}?offset=0", b"y" * 100)
+            self.assertEqual(code, 200, raw)
+            code, _, raw = self._req(
+                f"/jobs/{job}/uploads/{uid2}/complete", method="POST", body={})
+            self.assertEqual(code, 201, raw)
+
+    def test_chunk_request_deadline_returns_408_keeps_session_for_retry(self):
+        job = self._job()
+        with patch.object(gateway, "UPLOAD_CHUNK_BYTES", 100), \
+                patch.object(gateway, "UPLOAD_SESSION_TTL", 1000.0), \
+                patch.object(gateway, "UPLOAD_SESSION_IDLE_TTL", 1000.0), \
+                patch.object(gateway, "UPLOAD_REQUEST_TIMEOUT", 0.4), \
+                patch.object(gateway, "UPLOAD_SOCKET_READ_TIMEOUT", 10), \
+                patch.object(gateway, "UPLOAD_DISK_RESERVE_BYTES", 0), \
+                patch.object(gateway, "UPLOAD_MAX_CONCURRENT_WRITES", 1):
+            code, _, raw = self._init(job, size=100, name="retry.bin")
+            self.assertEqual(code, 201, raw)
+            uid = json.loads(raw)["upload_id"]
+            part = self._part_dir() / f"{uid}.part"
+            s = self._open_slow_upload(
+                f"/jobs/{job}/uploads/{uid}?offset=0", 100, b"x" * 10)
+            try:
+                started = time.monotonic()
+                status, err = self._read_response(s)
+                elapsed = time.monotonic() - started
+            finally:
+                s.close()
+            self.assertEqual(status, 408, err)
+            self.assertEqual(err["reason"], "request_timeout")
+            self.assertTrue(err["retryable"])
+            self.assertEqual(err["received"], 0)
+            self.assertLess(elapsed, 3.0)
+            # session kept; the 10 partial bytes were truncated back to 0
+            rows = self._session_rows()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["received"], 0)
+            self.assertEqual(part.stat().st_size, 0)
+            self.assertEqual(gateway._active_upload_writes, 0)
+            # retrying the same chunk works immediately (slot 1 of 1 free)
+            code, raw = self._raw_post(
+                f"/jobs/{job}/uploads/{uid}?offset=0", b"z" * 100)
+            self.assertEqual(code, 200, raw)
+            self.assertEqual(json.loads(raw)["received"], 100)
+            code, _, raw = self._req(
+                f"/jobs/{job}/uploads/{uid}/complete", method="POST", body={})
+            self.assertEqual(code, 201, raw)
+
+    def test_cloudflare_timeout_guidance_and_volume_evidence_are_documented(self):
+        api = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+        self.assertNotIn("100초", api)
+        for needle in ("125초", "30초", "Proxy Read Timeout",
+                       "Proxy Write Timeout", "proxy_read_timeout",
+                       "connectTimeout", "tlsTimeout", "keepAliveTimeout",
+                       "cloudflared", "조정 불가", "89G", "825M", "95%",
+                       "/dev/nvme0n1p2", "#776", "UPLOAD_REQUEST_TIMEOUT",
+                       "UPLOAD_SOCKET_READ_TIMEOUT", "410", "408"):
+            self.assertIn(needle, api, f"API.md missing {needle!r}")
+        src = (ROOT / "gateway.py").read_text(encoding="utf-8")
+        for needle in ("UPLOAD_REQUEST_TIMEOUT = _upload_env_seconds",
+                       "UPLOAD_SOCKET_READ_TIMEOUT = _upload_env_seconds",
+                       "sock.settimeout(", "self.rfile.read1(",
+                       "time.monotonic()"):
+            self.assertIn(needle, src, f"gateway.py missing {needle!r}")
 
     # -- 4. docs / prompt / client separation -----------------------------
     def test_path_guidance_is_separated_and_mcp_cli_status_is_documented(self):

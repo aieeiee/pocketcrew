@@ -410,6 +410,38 @@ UPLOAD_MAX_SESSIONS_PER_AGENT = 4      # active chunk sessions per agent
 UPLOAD_MAX_CONCURRENT_WRITES = 4       # single + chunk upload writes in flight at once
 UPLOAD_CLEANUP_INTERVAL = 60           # background sweeper period for expired sessions (s)
 
+
+def _upload_env_seconds(name, default):
+    try:
+        value = float(os.environ.get(name, "") or default)
+        return value if value > 0 else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+# Transfer deadline (#797): applied to the actual socket read loop of both
+# the single-request and chunk upload paths, not just checked before the
+# request starts. The effective deadline is the earlier of a chunk
+# session's absolute expiry (created_at + UPLOAD_SESSION_TTL) and the
+# per-request maximum transfer time below. Every socket read is bounded by
+# min(UPLOAD_SOCKET_READ_TIMEOUT, remaining deadline) and the loop
+# re-checks time.monotonic() after each read, so a blocked or slow
+# byte-by-byte client is cut off at the deadline.
+UPLOAD_REQUEST_TIMEOUT = _upload_env_seconds("GW_UPLOAD_REQUEST_TIMEOUT", 600)
+UPLOAD_SOCKET_READ_TIMEOUT = _upload_env_seconds("GW_UPLOAD_SOCKET_READ_TIMEOUT", 30)
+
+
+class UploadDeadlineExceeded(Exception):
+    """Abort a streaming upload read when its deadline passes (#797).
+
+    reason is 'deadline' when the overall request/session deadline passed,
+    or 'socket_idle' when a single read blocked past
+    UPLOAD_SOCKET_READ_TIMEOUT."""
+
+    def __init__(self, reason="deadline"):
+        self.reason = reason
+        super().__init__(reason)
+
 # --- file permissions (#524/#550) -------------------------------------
 # New files/dirs created by this process default to owner-only
 # (600/700). Explicit chmods below cover pre-existing files and
@@ -4991,16 +5023,53 @@ class Handler(BaseHTTPRequestHandler):
         payload.update(extra)
         return self.send_json(code, payload)
 
-    def _read_body_to(self, fh, length):
+    def _read_body_to(self, fh, length, deadline_mono=None):
         """Stream Content-Length bytes from the socket into fh (constant
-        memory, 1 MiB at a time) instead of buffering the whole file."""
+        memory, 1 MiB at a time) instead of buffering the whole file.
+
+        Transfer deadline (#797): `deadline_mono` is an absolute
+        time.monotonic() instant. Each socket read is capped at
+        min(UPLOAD_SOCKET_READ_TIMEOUT, remaining deadline) and the loop
+        re-checks the deadline after every read, so neither a blocked nor a
+        slow byte-by-byte sender can hold the read past the deadline.
+        Raises UploadDeadlineExceeded when the deadline/idle guard fires and
+        ConnectionError when the client disconnects early."""
+        if deadline_mono is None:
+            deadline_mono = time.monotonic() + UPLOAD_REQUEST_TIMEOUT
         remaining = length
-        while remaining > 0:
-            chunk = self.rfile.read(min(1_048_576, remaining))
-            if not chunk:
-                raise ConnectionError("client disconnected during upload")
-            fh.write(chunk)
-            remaining -= len(chunk)
+        sock = getattr(self, "connection", None)
+        old_timeout = None
+        if sock is not None:
+            try:
+                old_timeout = sock.gettimeout()
+            except OSError:
+                old_timeout = None
+        try:
+            while remaining > 0:
+                left = deadline_mono - time.monotonic()
+                if left <= 0:
+                    raise UploadDeadlineExceeded("deadline")
+                if sock is not None:
+                    sock.settimeout(max(0.001, min(UPLOAD_SOCKET_READ_TIMEOUT,
+                                                   left)))
+                try:
+                    # read1 returns as soon as some data arrives so the
+                    # deadline is re-checked even during a slow trickle.
+                    chunk = self.rfile.read1(min(1_048_576, remaining))
+                except (socket.timeout, TimeoutError) as e:
+                    if time.monotonic() >= deadline_mono:
+                        raise UploadDeadlineExceeded("deadline") from e
+                    raise UploadDeadlineExceeded("socket_idle") from e
+                if not chunk:
+                    raise ConnectionError("client disconnected during upload")
+                fh.write(chunk)
+                remaining -= len(chunk)
+        finally:
+            if sock is not None:
+                try:
+                    sock.settimeout(old_timeout)
+                except OSError:
+                    pass
 
     def upload_file(self, agent, job_id, qs):
         """Single-request raw upload (<= MAX_UPLOAD_BYTES, streams to disk).
@@ -5061,8 +5130,26 @@ class Handler(BaseHTTPRequestHandler):
             part = _upload_part_dir() / f"{secrets.token_hex(12)}.part"
             try:
                 with open(part, "wb") as fh:
-                    self._read_body_to(fh, length)
+                    self._read_body_to(
+                        fh, length,
+                        deadline_mono=time.monotonic() + UPLOAD_REQUEST_TIMEOUT)
                 dest = _commit_part(part, data_root / "files" / str(job_id), name)
+            except UploadDeadlineExceeded as e:
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+                self.close_connection = True
+                idle = e.reason == "socket_idle"
+                return self._upload_error(
+                    408,
+                    ("upload socket read timed out" if idle
+                     else "upload request deadline exceeded"),
+                    reason=("socket_idle_timeout" if idle
+                            else "request_timeout"),
+                    timeout_s=UPLOAD_REQUEST_TIMEOUT,
+                    socket_read_timeout_s=UPLOAD_SOCKET_READ_TIMEOUT,
+                    size=length)
             except ConnectionError:
                 try:
                     part.unlink()
@@ -5261,11 +5348,68 @@ class Handler(BaseHTTPRequestHandler):
                         413, "chunk exceeds declared file size", size=row["size"],
                         received=received, max_bytes=MAX_UPLOAD_BYTES)
                 part = _upload_part_dir() / f"{upload_id}.part"
+                # Transfer deadline (#797): the earlier of the session's
+                # absolute expiry (created_at + UPLOAD_SESSION_TTL) and the
+                # per-request transfer budget applies to the whole read.
+                session_left = (_upload_ts(row["created_at"])
+                                + UPLOAD_SESSION_TTL - time.time())
+                if session_left <= 0:
+                    with _lock, db() as conn:
+                        conn.execute(
+                            "DELETE FROM upload_sessions WHERE upload_id=?",
+                            (upload_id,))
+                    _upload_part_unlink(upload_id)
+                    _drop_upload_lock(upload_id)
+                    self.close_connection = True
+                    return self._upload_error(
+                        410, "upload session expired during transfer",
+                        reason="max_age", upload_id=upload_id,
+                        session_cleaned=True)
+                if session_left <= UPLOAD_REQUEST_TIMEOUT:
+                    deadline_reason = "max_age"
+                    budget = session_left
+                else:
+                    deadline_reason = "request_timeout"
+                    budget = UPLOAD_REQUEST_TIMEOUT
+                deadline_mono = time.monotonic() + max(0.0, budget)
                 try:
                     with open(part, "r+b") as fh:
                         fh.seek(received)
-                        self._read_body_to(fh, length)
+                        self._read_body_to(fh, length,
+                                           deadline_mono=deadline_mono)
                         fh.truncate(received + length)
+                except UploadDeadlineExceeded as e:
+                    # Drop bytes written by the aborted request; the session's
+                    # received count was never advanced.
+                    try:
+                        with open(part, "r+b") as fh:
+                            fh.truncate(received)
+                    except OSError:
+                        pass
+                    self.close_connection = True
+                    if e.reason == "deadline" and deadline_reason == "max_age":
+                        with _lock, db() as conn:
+                            conn.execute(
+                                "DELETE FROM upload_sessions WHERE upload_id=?",
+                                (upload_id,))
+                        _upload_part_unlink(upload_id)
+                        _drop_upload_lock(upload_id)
+                        return self._upload_error(
+                            410, "upload session expired during transfer",
+                            reason="max_age", upload_id=upload_id,
+                            received=received, size=row["size"],
+                            session_cleaned=True)
+                    idle = e.reason == "socket_idle"
+                    return self._upload_error(
+                        408,
+                        ("upload socket read timed out" if idle
+                         else "upload request deadline exceeded"),
+                        reason=("socket_idle_timeout" if idle
+                                else "request_timeout"),
+                        upload_id=upload_id, received=received,
+                        size=row["size"], timeout_s=UPLOAD_REQUEST_TIMEOUT,
+                        socket_read_timeout_s=UPLOAD_SOCKET_READ_TIMEOUT,
+                        retryable=True)
                 except FileNotFoundError:
                     self.close_connection = True
                     return self._upload_error(404, "upload data missing")
