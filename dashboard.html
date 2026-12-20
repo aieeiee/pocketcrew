@@ -2115,7 +2115,7 @@ function updatesSection(j){
     <textarea id="up-body-${j.id}" rows="2" placeholder="내용 (의사결정이면 선택지와 권장안, 블로커면 멈춘 이유와 필요한 것)"></textarea>
     <input id="up-url-${j.id}" placeholder="링크 https:// (아웃풋이면)">
     <input id="up-file-${j.id}" type="file">
-    <div class="sub">파일당 최대 500MB (500,000,000바이트) · 50MB가 넘으면 50MB씩 나눠 올려요</div>
+    <div class="sub">파일당 최대 500MB (500,000,000바이트) · 50MB가 넘으면 자동으로 50MB씩 나눠 올려요 (공개 주소 Cloudflare 한도 회피 · 대시보드 자동 분할)</div>
     <div class="actions"><button class="btn small" onclick="addUpdate(${j.id})">실행블록 등록</button></div>
   </div>`;
   return (ups.length?`<div class="blocks"><div class="sub">실행블록 ${ups.length}건${open.length?` · 열린 결정/이슈 ${open.length}건`:""}</div>${list}</div>`:"")+form;
@@ -2133,8 +2133,9 @@ async function uploadJobFile(id,file,title){
     if(!r.ok) throw new Error((await r.json()).error||r.status);
     return;
   }
-  // 50MB 초과: Cloudflare 무료 요금제의 100MB 요청 본문 제한(413)을 피해
-  // 50MB 청크로 나눠 올리고 서버가 500MB 한도 안에서 합친다.
+  // 50MB 초과: 대시보드 자동 분할 — 공개 경로(Cloudflare 요금제별 단일 요청 한도, Free/Pro 100MB)에서도
+  // 413을 피하도록 50MB 청크로 나눠 올리고 서버가 500MB 한도 안에서 합친다.
+  // (에이전트용 연결 프롬프트는 공개/직접 경로를 분리 안내한다 — connectPrompt 참고)
   let r=await fetch(`/jobs/${id}/uploads`,{method:"POST",
     headers:{"Content-Type":"application/json",...auth},
     body:JSON.stringify({name:file.name,title:title||file.name,size:file.size})});
@@ -3474,7 +3475,13 @@ function connectPrompt(id,name,agentToken){
 주인에게 돌아가는 모든 보고는 원래 일감에 실행블록으로 올려줘.
 POST ${base}/jobs/{id}/updates
 - 답변: {"type":"answer","title":"...","body":"..."}
-- 아웃풋: {"type":"output","title":"...","url":"https://..."} 또는 파일 업로드 POST ${base}/jobs/{id}/files?name=파일명 (raw body, 최대 500MB)
+- 아웃풋: {"type":"output","title":"...","url":"https://..."}
+  또는 파일 업로드 (REST API 전용 — MCP 도구·gwctl.py CLI에는 파일/청크 업로드 기능 없음)
+  · 직접 경로(LAN/Tailscale로 게이트웨이 포트 직결): POST ${base}/jobs/{id}/files?name=파일명 (raw body, 최대 500MB = 500,000,000바이트)
+  · 공개 경로(https://gw.zaq1.kr, Cloudflare 프록시): 단일 요청은 zone 요금제/설정 한도(Free/Pro 기준 100MB)라 50MB 넘는 파일은 청크 API 사용 —
+    POST ${base}/jobs/{id}/uploads {"name","title?","size"} → POST ${base}/jobs/{id}/uploads/{upload_id}?offset=N (요청당 50MB = 50,000,000바이트 이하)
+    → POST ${base}/jobs/{id}/uploads/{upload_id}/complete (실패 시 .../cancel)
+  · 업로드 권한: 일감 쓰기 권한(주인·일감 생성자·담당자)만 시작 가능, 세션은 시작한 본인만 이어서/완료/취소/조회(타인 403). 만료 404, 동시성/예산 초과 429/507.
 - 의사결정 필요: {"type":"decision","title":"...","body":"선택지와 권장안"}
 - 의견·권장안: {"type":"opinion","title":"...","body":"..."}
 - 멈춤·이슈: {"type":"blocker","title":"...","body":"멈춘 이유와 필요한 것"}

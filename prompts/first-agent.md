@@ -31,7 +31,14 @@
 POST <주소>/jobs/{id}/updates
 - 답변: {"type":"answer","title":"...","body":"..."}
 - 아웃풋: {"type":"output","title":"...","url":"https://..."}
-  또는 파일 업로드 POST <주소>/jobs/{id}/files?name=파일명 (raw body, 최대 500MB = 500,000,000바이트)
+  또는 파일 업로드 (REST API 전용 — MCP 도구와 gwctl.py CLI에는 파일/청크 업로드 기능이 없음)
+  · 직접 경로(LAN/Tailscale로 게이트웨이 포트 직결): POST <주소>/jobs/{id}/files?name=파일명 (raw body, 최대 500MB = 500,000,000바이트)
+  · 공개 경로(https://gw.zaq1.kr, Cloudflare 프록시): 단일 요청은 zone 요금제/설정 한도(Free/Pro 기준 100MB)에 걸리므로
+    50MB를 넘는 파일은 청크 API 사용 — POST <주소>/jobs/{id}/uploads {"name","title?","size"}
+    → POST <주소>/jobs/{id}/uploads/{upload_id}?offset=N (요청당 50MB = 50,000,000바이트 이하)
+    → POST <주소>/jobs/{id}/uploads/{upload_id}/complete (실패 시 .../cancel)
+  · 업로드 권한: 일감 쓰기 권한(주인·일감 생성자·담당자)만 시작 가능, 세션은 시작한 본인만 이어서/완료/취소/조회 가능(타인은 403).
+    만료된 세션은 404, 동시성/예산 초과는 429/507.
 - 의사결정 필요: {"type":"decision","title":"...","body":"선택지와 권장안"}
 - 의견·권장안: {"type":"opinion","title":"...","body":"..."}
 - 멈춤·이슈: {"type":"blocker","title":"...","body":"멈춘 이유와 필요한 것"}
