@@ -31,7 +31,7 @@
 POST <주소>/jobs/{id}/updates
 - 답변: {"type":"answer","title":"...","body":"..."}
 - 아웃풋: {"type":"output","title":"...","url":"https://..."}
-  또는 파일 업로드 POST <주소>/jobs/{id}/files?name=파일명 (raw body)
+  또는 파일 업로드 POST <주소>/jobs/{id}/files?name=파일명 (raw body, 최대 500MB = 500,000,000바이트)
 - 의사결정 필요: {"type":"decision","title":"...","body":"선택지와 권장안"}
 - 의견·권장안: {"type":"opinion","title":"...","body":"..."}
 - 멈춤·이슈: {"type":"blocker","title":"...","body":"멈춘 이유와 필요한 것"}

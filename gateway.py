@@ -10,6 +10,7 @@ to this file, or in $GW_TOKENS_FILE. Only SHA-256 hashes are kept in memory.
 Binds to $GW_BIND (comma-separated, default 127.0.0.1) on $GW_PORT (8787).
 State: SQLite at $GW_DB (default gateway.db next to this file).
 """
+import errno
 import hashlib
 import ipaddress
 import hmac
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -99,9 +101,118 @@ def _resolve_stored_file(rel_path):
             fallback = candidate
     return fallback
 
+
+def _upload_part_dir():
+    """Transient directory for in-flight uploads. Lives under
+    _data_dir()/files so the final rename stays on one filesystem (also
+    after #776 moves the file store) and GW_DATA_DIR stays the only switch."""
+    d = _data_dir() / "files" / ".partial"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        d.chmod(0o700)
+    except OSError:
+        pass
+    return d
+
+
+def _upload_part_path(upload_id):
+    return _upload_part_dir() / f"{upload_id}.part"
+
+
+def _free_disk_bytes(path):
+    return shutil.disk_usage(path).free
+
+
+def _upload_disk_reserve(free):
+    """Keep up to UPLOAD_DISK_RESERVE_BYTES free, but never demand more
+    than 10% of the volume's free space (small volumes/tmpfs still work)."""
+    return min(UPLOAD_DISK_RESERVE_BYTES, max(0, free // 10))
+
+
+def _commit_part(part_path, folder, name):
+    """Move a fully received temp file to its final name without clobbering
+    an existing upload: reserve the name with O_EXCL, then atomic replace."""
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        folder.chmod(0o700)
+    except OSError:
+        pass
+    candidate = name
+    n = 0
+    while True:
+        dest = folder / candidate
+        try:
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            break
+        except FileExistsError:
+            n += 1
+            candidate = (f"{int(time.time())}-{name}" if n == 1
+                         else f"{int(time.time())}-{n}-{name}")
+    os.replace(part_path, dest)
+    return dest
+
+
+def _cleanup_stale_uploads():
+    """Drop abandoned chunked-upload sessions and their partial files."""
+    cutoff = (datetime.now(timezone.utc).astimezone()
+              - timedelta(seconds=UPLOAD_SESSION_TTL)).isoformat(timespec="seconds")
+    with _lock, db() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT upload_id FROM upload_sessions WHERE updated_at < ?",
+            (cutoff,))]
+        if ids:
+            conn.executemany("DELETE FROM upload_sessions WHERE upload_id=?",
+                             [(i,) for i in ids])
+    part_dir = _data_dir() / "files" / ".partial"
+    for upload_id in ids:
+        try:
+            (part_dir / f"{upload_id}.part").unlink()
+        except OSError:
+            pass
+    try:
+        now = time.time()
+        for f in part_dir.glob("*.part"):
+            if now - f.stat().st_mtime > UPLOAD_SESSION_TTL:
+                f.unlink()
+    except OSError:
+        pass
+
+
+_upload_locks = {}
+_upload_locks_guard = threading.Lock()
+
+
+def _upload_session_lock(upload_id):
+    with _upload_locks_guard:
+        lock = _upload_locks.get(upload_id)
+        if lock is None:
+            lock = _upload_locks[upload_id] = threading.Lock()
+        return lock
+
+
 PORT = int(os.environ.get("GW_PORT", "8787"))
 BINDS = [b.strip() for b in os.environ.get("GW_BIND", "127.0.0.1").split(",") if b.strip()]
 DEMO = os.environ.get("GW_DEMO") == "1"  # read-only sample data, no auth
+
+# --- upload sizes (#774/#779) -----------------------------------------
+# One unit everywhere: decimal megabytes (1 MB = 1,000,000 bytes), the
+# same convention the previous 50_000_000-byte limit used. The ceiling is
+# 500 MB = 500,000,000 bytes (~476.84 MiB); the old cap was 50 MB. Error
+# bodies carry max_bytes so clients never have to guess the unit.
+#
+# Cloudflare caps a proxied HTTP request body at 100 MB on Free/Pro plans
+# (413 Request Entity Too Large) and the tunnel follows the zone's plan, so
+# a single 500 MB request through gw.zaq1.kr would be refused at the edge.
+# Clients therefore slice files above UPLOAD_CHUNK_BYTES into <= 50 MB
+# requests (POST /jobs/{id}/uploads -> .../uploads/{upload_id} -> .../complete)
+# that are reassembled on disk under the same 500 MB ceiling. The single
+# request POST /jobs/{id}/files stays available for LAN/Tailscale clients.
+MB = 1_000_000
+MAX_UPLOAD_BYTES = 500 * MB            # 500,000,000 bytes = 500 MB
+UPLOAD_CHUNK_BYTES = 50 * MB           # 50,000,000 bytes per chunk request
+UPLOAD_SESSION_TTL = 24 * 60 * 60      # abandoned chunked uploads expire (s)
+UPLOAD_DISK_RESERVE_BYTES = 1_000 * MB  # headroom kept free (capped at 10% of free space)
 
 # --- file permissions (#524/#550) -------------------------------------
 # New files/dirs created by this process default to owner-only
@@ -496,6 +607,17 @@ def init_db():
             job_id INTEGER,
             body TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS upload_sessions (
+            upload_id TEXT PRIMARY KEY,
+            job_id INTEGER NOT NULL,
+            agent TEXT NOT NULL,
+            name TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            size INTEGER NOT NULL,
+            received INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
         """)
         job_cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
@@ -3441,6 +3563,9 @@ def global_search(agent, query, types=None, limit=20):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "AgentGateway/1.0"
+    # Idle socket guard: long-poll waits at most 25s, and chunked uploads
+    # send <= 50 MB per request, so a stuck connection frees its thread.
+    timeout = 300
 
     def log_message(self, fmt, *args):
         pass
@@ -4113,6 +4238,20 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/jobs/") and path.endswith("/files"):
                 return self.upload_file(agent, int(path.split("/")[2]),
                                         parse_qs(parsed.query))
+            m = re.match(r"^/jobs/(\d+)/uploads"
+                         r"(?:/([0-9a-f]{1,64})(?:/(complete|cancel))?)?$", path)
+            if m:
+                job_id, upload_id, action = (int(m.group(1)), m.group(2),
+                                             m.group(3))
+                if upload_id is None:
+                    return self.init_chunked_upload(agent, job_id,
+                                                    self.read_json())
+                if action == "complete":
+                    return self.complete_chunked_upload(agent, job_id, upload_id)
+                if action == "cancel":
+                    return self.cancel_chunked_upload(agent, job_id, upload_id)
+                return self.upload_chunk(agent, job_id, upload_id,
+                                         parse_qs(parsed.query))
             body = self.read_json()
             if chatrooms and chatrooms.owns("POST", path):
                 return chatrooms.handle_post(self, agent, path, body)
@@ -4603,39 +4742,99 @@ class Handler(BaseHTTPRequestHandler):
                      job["id"])
         return self.send_json(200, {"ok": True, "status": status})
 
+    def handle_expect_100(self):
+        # Reject oversized uploads before inviting the body: curl sends
+        # Expect: 100-continue for large --data-binary uploads and would
+        # otherwise start pushing a body the gateway will refuse.
+        path = urlparse(self.path).path
+        limit = None
+        if path.startswith("/jobs/") and path.endswith("/files"):
+            limit = MAX_UPLOAD_BYTES
+        elif re.match(r"^/jobs/\d+/uploads/[0-9a-f]{1,64}/?$", path):
+            limit = UPLOAD_CHUNK_BYTES
+        if limit is not None:
+            try:
+                cl = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                cl = 0
+            if cl > limit:
+                self.close_connection = True
+                self.send_json(413, {
+                    "error": f"file too large: max {limit // MB}MB ({limit:,} bytes)",
+                    "max_bytes": limit, "size": cl})
+                return False
+        return super().handle_expect_100()
+
+    def _upload_error(self, code, message, **extra):
+        payload = {"error": message}
+        payload.update(extra)
+        return self.send_json(code, payload)
+
+    def _read_body_to(self, fh, length):
+        """Stream Content-Length bytes from the socket into fh (constant
+        memory, 1 MiB at a time) instead of buffering the whole file."""
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(1_048_576, remaining))
+            if not chunk:
+                raise ConnectionError("client disconnected during upload")
+            fh.write(chunk)
+            remaining -= len(chunk)
+
     def upload_file(self, agent, job_id, qs):
+        """Single-request raw upload (<= MAX_UPLOAD_BYTES, streams to disk)."""
         job = get_job(job_id)
         if job is None:
             return self.send_json(404, {"error": "job not found"})
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > 50_000_000:
-            return self.send_json(400, {"error": "file size must be 1..50MB"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return self._upload_error(
+                400, f"file size must be 1..{MAX_UPLOAD_BYTES // MB}MB ({MAX_UPLOAD_BYTES:,} bytes)",
+                max_bytes=MAX_UPLOAD_BYTES)
+        if length > MAX_UPLOAD_BYTES:
+            self.close_connection = True
+            return self._upload_error(
+                413, f"file too large: max {MAX_UPLOAD_BYTES // MB}MB ({MAX_UPLOAD_BYTES:,} bytes)",
+                max_bytes=MAX_UPLOAD_BYTES, size=length)
         name = Path(qs.get("name", ["file"])[0]).name[:120] or "file"
         title = qs.get("title", [name])[0][:300]
-        data = self.rfile.read(length)
         data_root = _data_dir()
-        folder = data_root / "files" / str(job_id)
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for private_dir in (data_root / "files", folder):
+        free = _free_disk_bytes(data_root)
+        reserve = _upload_disk_reserve(free)
+        if free < length + reserve:
+            self.close_connection = True
+            return self._upload_error(
+                507, "not enough disk space for upload", size=length,
+                free_bytes=free, reserve_bytes=reserve)
+        part = _upload_part_dir() / f"{secrets.token_hex(12)}.part"
+        try:
+            with open(part, "wb") as fh:
+                self._read_body_to(fh, length)
+            dest = _commit_part(part, data_root / "files" / str(job_id), name)
+        except ConnectionError:
             try:
-                private_dir.chmod(0o700)
+                part.unlink()
             except OSError:
                 pass
-        dest = folder / name
-        while True:
+            self.close_connection = True
+            return self._upload_error(400, "upload interrupted")
+        except OSError as e:
             try:
-                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                             0o600)
-                break
-            except FileExistsError:
-                dest = folder / f"{int(time.time())}-{name}"
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
+                part.unlink()
+            except OSError:
+                pass
+            self.close_connection = True
+            if e.errno == errno.ENOSPC:
+                return self._upload_error(507, "not enough disk space for upload")
+            return self._upload_error(500, "could not store upload")
         with _lock, db() as conn:
             cur = conn.execute(
                 "INSERT INTO job_updates(job_id,agent,type,title,body,file_name,"
                 "file_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (job_id, agent, "output", title, f"파일 업로드 ({len(data)} bytes)",
+                (job_id, agent, "output", title, f"파일 업로드 ({length} bytes)",
                  dest.name, str(dest.relative_to(data_root)), now_iso()))
             uid = cur.lastrowid
         post_message(agent, job["from_agent"] if agent != job["from_agent"]
@@ -4643,6 +4842,201 @@ class Handler(BaseHTTPRequestHandler):
                      f"일감 #{job_id} 📦 아웃풋 파일: {dest.name}", job_id)
         return self.send_json(201, {"update_id": uid, "file_name": dest.name,
                                     "download": f"/files/{uid}"})
+
+    def init_chunked_upload(self, agent, job_id, body):
+        """Start a resumable-sequential upload. Clients slice files over
+        UPLOAD_CHUNK_BYTES so each HTTP request stays under Cloudflare's
+        100 MB body cap; the 500 MB total ceiling is enforced here and on
+        every chunk."""
+        job = get_job(job_id)
+        if job is None:
+            return self.send_json(404, {"error": "job not found"})
+        name = Path(str(body.get("name") or "file")).name[:120] or "file"
+        title = str(body.get("title") or name)[:300]
+        try:
+            size = int(body.get("size"))
+        except (TypeError, ValueError):
+            return self._upload_error(400, "size (bytes) is required")
+        if size <= 0:
+            return self._upload_error(
+                400, f"file size must be 1..{MAX_UPLOAD_BYTES // MB}MB ({MAX_UPLOAD_BYTES:,} bytes)",
+                max_bytes=MAX_UPLOAD_BYTES)
+        if size > MAX_UPLOAD_BYTES:
+            return self._upload_error(
+                413, f"file too large: max {MAX_UPLOAD_BYTES // MB}MB ({MAX_UPLOAD_BYTES:,} bytes)",
+                max_bytes=MAX_UPLOAD_BYTES, size=size)
+        free = _free_disk_bytes(_data_dir())
+        reserve = _upload_disk_reserve(free)
+        if free < size + reserve:
+            return self._upload_error(
+                507, "not enough disk space for upload", size=size,
+                free_bytes=free, reserve_bytes=reserve)
+        _cleanup_stale_uploads()
+        upload_id = secrets.token_hex(12)
+        part = _upload_part_dir() / f"{upload_id}.part"
+        try:
+            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+        except OSError:
+            return self._upload_error(500, "could not create upload")
+        stamp = now_iso()
+        try:
+            with _lock, db() as conn:
+                conn.execute(
+                    "INSERT INTO upload_sessions(upload_id,job_id,agent,name,"
+                    "title,size,received,created_at,updated_at)"
+                    " VALUES(?,?,?,?,?,?,0,?,?)",
+                    (upload_id, job_id, agent, name, title, size, stamp, stamp))
+        except Exception:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            raise
+        return self.send_json(201, {
+            "upload_id": upload_id, "chunk_size": UPLOAD_CHUNK_BYTES,
+            "max_bytes": MAX_UPLOAD_BYTES, "size": size, "received": 0})
+
+    def upload_chunk(self, agent, job_id, upload_id, qs):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return self._upload_error(400, "chunk body is required")
+        if length > UPLOAD_CHUNK_BYTES:
+            self.close_connection = True
+            return self._upload_error(
+                413, f"chunk too large: max {UPLOAD_CHUNK_BYTES // MB}MB ({UPLOAD_CHUNK_BYTES:,} bytes) per request",
+                chunk_size=UPLOAD_CHUNK_BYTES)
+        lock = _upload_session_lock(upload_id)
+        with lock:
+            with _lock, db() as conn:
+                row = row_dict(conn.execute(
+                    "SELECT * FROM upload_sessions WHERE upload_id=? AND job_id=?",
+                    (upload_id, job_id)).fetchone())
+            if row is None:
+                self.close_connection = True
+                return self._upload_error(
+                    404, "upload session not found or expired")
+            received = row["received"]
+            raw_offset = qs.get("offset", [None])[0]
+            if raw_offset is None:
+                offset = received
+            else:
+                try:
+                    offset = int(raw_offset)
+                except ValueError:
+                    return self._upload_error(400, "offset must be an integer")
+            if offset != received:
+                self.close_connection = True
+                return self._upload_error(
+                    409, "offset mismatch", expected_offset=received,
+                    received=received, size=row["size"])
+            if received + length > row["size"] or received + length > MAX_UPLOAD_BYTES:
+                self.close_connection = True
+                return self._upload_error(
+                    413, "chunk exceeds declared file size", size=row["size"],
+                    received=received, max_bytes=MAX_UPLOAD_BYTES)
+            part = _upload_part_dir() / f"{upload_id}.part"
+            try:
+                with open(part, "r+b") as fh:
+                    fh.seek(received)
+                    self._read_body_to(fh, length)
+                    fh.truncate(received + length)
+            except FileNotFoundError:
+                self.close_connection = True
+                return self._upload_error(404, "upload data missing")
+            except OSError as e:
+                try:
+                    with open(part, "r+b") as fh:
+                        fh.truncate(received)
+                except OSError:
+                    pass
+                self.close_connection = True
+                if e.errno == errno.ENOSPC:
+                    return self._upload_error(507, "not enough disk space for upload")
+                return self._upload_error(400, "upload interrupted")
+            received += length
+            with _lock, db() as conn:
+                conn.execute(
+                    "UPDATE upload_sessions SET received=?, updated_at=?"
+                    " WHERE upload_id=?", (received, now_iso(), upload_id))
+            return self.send_json(200, {
+                "upload_id": upload_id, "received": received,
+                "size": row["size"], "chunk_size": UPLOAD_CHUNK_BYTES,
+                "complete": received == row["size"]})
+
+    def _drain_small_body(self):
+        try:
+            cl = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            cl = 0
+        if 0 < cl <= 1_000_000:
+            self.rfile.read(cl)
+
+    def complete_chunked_upload(self, agent, job_id, upload_id):
+        self._drain_small_body()
+        job = get_job(job_id)
+        if job is None:
+            return self.send_json(404, {"error": "job not found"})
+        lock = _upload_session_lock(upload_id)
+        with lock:
+            with _lock, db() as conn:
+                row = row_dict(conn.execute(
+                    "SELECT * FROM upload_sessions WHERE upload_id=? AND job_id=?",
+                    (upload_id, job_id)).fetchone())
+            if row is None:
+                return self._upload_error(
+                    404, "upload session not found or expired")
+            if row["received"] != row["size"]:
+                return self._upload_error(
+                    409, "upload incomplete", received=row["received"],
+                    size=row["size"])
+            if row["size"] > MAX_UPLOAD_BYTES:
+                return self._upload_error(
+                    413, f"file too large: max {MAX_UPLOAD_BYTES // MB}MB ({MAX_UPLOAD_BYTES:,} bytes)",
+                    max_bytes=MAX_UPLOAD_BYTES, size=row["size"])
+            part = _upload_part_dir() / f"{upload_id}.part"
+            if not part.exists():
+                return self._upload_error(409, "upload data missing")
+            data_root = _data_dir()
+            try:
+                dest = _commit_part(part, data_root / "files" / str(job_id),
+                                    row["name"])
+            except OSError as e:
+                if e.errno == errno.ENOSPC:
+                    return self._upload_error(507, "not enough disk space for upload")
+                return self._upload_error(500, "could not store upload")
+            with _lock, db() as conn:
+                cur = conn.execute(
+                    "INSERT INTO job_updates(job_id,agent,type,title,body,"
+                    "file_name,file_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (job_id, agent, "output", row["title"],
+                     f"파일 업로드 ({row['size']} bytes)", dest.name,
+                     str(dest.relative_to(data_root)), now_iso()))
+                uid = cur.lastrowid
+                conn.execute("DELETE FROM upload_sessions WHERE upload_id=?",
+                             (upload_id,))
+            post_message(agent, job["from_agent"] if agent != job["from_agent"]
+                         else job["to_agent"],
+                         f"일감 #{job_id} 📦 아웃풋 파일: {dest.name}", job_id)
+        return self.send_json(201, {"update_id": uid, "file_name": dest.name,
+                                    "download": f"/files/{uid}"})
+
+    def cancel_chunked_upload(self, agent, job_id, upload_id):
+        self._drain_small_body()
+        lock = _upload_session_lock(upload_id)
+        with lock:
+            with _lock, db() as conn:
+                conn.execute(
+                    "DELETE FROM upload_sessions WHERE upload_id=? AND job_id=?",
+                    (upload_id, job_id))
+            try:
+                (_upload_part_dir() / f"{upload_id}.part").unlink()
+            except OSError:
+                pass
+        return self.send_json(200, {"ok": True, "cancelled": True})
 
     def list_files(self, qs):
         """File vault: every output-block file, newest first."""
@@ -5721,6 +6115,10 @@ def seed_demo():
 def main():
     init_db()
     _harden_sensitive_files()
+    try:
+        _cleanup_stale_uploads()
+    except OSError:
+        pass
     if DEMO:
         seed_demo()
     elif harness_config()["enabled"]:

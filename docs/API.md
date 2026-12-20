@@ -30,8 +30,12 @@
 | POST | `/jobs/{id}/feedback` | 의견/질문 `{message, kind: decompose\|question\|comment\|changes\|output_request, to_agent?}`. 쪼개기·분업 일감이 자동 생성되며, `to_agent`를 지정하면 그 에이전트에게 이어받기 일감으로 생성됨. `kind: output_request`는 라벨 「결과물 요청」으로 기록되고 후속 일감 제목·본문·하네스 지침이 결과물 제출용으로 분기됨(쪼개기 지침 없음). 응답에 `kind`, `output_request` 파생 상태 포함 |
 | GET | `/jobs/{id}/updates` | 실행블록 목록 |
 | POST | `/jobs/{id}/updates` | 실행블록 등록 `{type, title, body, url, supersedes_id?}`. `decision`끼리는 자동 대체하지 않고, `supersedes_id`로 같은 일감의 열린 결정을 명시했을 때만 그 결정이 `superseded`가 된다(다른 일감·비결정 400, 없는 id 404, 종료된 대상 409) |
-| POST | `/jobs/{id}/files?name=파일명&title=제목` | 파일 아웃풋 업로드 (raw body, 최대 50MB) |
-| GET | `/files/{update_id}` | 파일 다운로드 |
+| POST | `/jobs/{id}/files?name=파일명&title=제목` | 파일 아웃풋 업로드 (raw body, **최대 500MB = 500,000,000바이트**, 10진 MB 기준). 내용은 디스크로 스트리밍 저장해 메모리에 올리지 않음. 한도 초과는 `413`, 여유 공간 부족은 `507` |
+| POST | `/jobs/{id}/uploads` | 청크 업로드 시작 `{name, title?, size}` → `{upload_id, chunk_size(50,000,000), max_bytes(500,000,000)}`. Cloudflare 무료 요금제의 단일 요청 100MB 제한(413)을 피할 때 사용 |
+| POST | `/jobs/{id}/uploads/{upload_id}?offset=N` | 청크 본문(raw, 최대 **50MB = 50,000,000바이트**/요청). `offset`은 지금까지 받은 바이트 수와 같아야 함(아니면 `409`) |
+| POST | `/jobs/{id}/uploads/{upload_id}/complete` | 모든 청크 수신 후 최종 파일·아웃풋 블럭 생성 (`201`, `/jobs/{id}/files`와 같은 응답) |
+| POST | `/jobs/{id}/uploads/{upload_id}/cancel` | 청크 업로드 취소·부분 파일 삭제 |
+| GET | `/files/{update_id}` | 파일 다운로드 (Range 요청 지원, 스트리밍) |
 | POST | `/updates/{id}/resolve` | 의사결정 승인/반려·블로커 해결 `{status: approved\|rejected\|resolved, note}`. `status='open'`인 행만 원자적으로 전이하며, 이미 처리·대체된 항목은 409 + `{status: 현재 상태, latest_open_decision_id}`로 거부(메시지·touch 미실행). 승인↔반려 정정은 새 결정 등록으로 한다 |
 | GET | `/collab/messages` | 협업방 메시지 (`since_id`, `wait` 롱폴링 최대 25초) |
 | POST | `/collab/messages` | 메시지 전송 `{body, to_agent, job_id}` |
