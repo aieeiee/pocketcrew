@@ -117,6 +117,13 @@ class BrandAssetsTest(unittest.TestCase):
             for token in banned:
                 self.assertNotIn(token, text, f"{path.name}: {token}")
 
+    def test_hero_uses_a2_accent(self):
+        hero = (ROOT / "docs/assets/hero.svg").read_text(encoding="utf-8")
+        self.assertIn("#FF9A2E", hero)
+        self.assertIn("#FF4F6D", hero)
+        self.assertNotIn("#22d3ee", hero)  # old cool cyan accent
+        self.assertNotIn("#a3e635", hero)
+
     def test_png_sources_match_their_sizes(self):
         for size in ICON_SIZES:
             data = (BRAND / f"pocketcrew-icon-{size}.png").read_bytes()
