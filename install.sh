@@ -5,16 +5,18 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 
-if [ ! -f tokens.json ]; then
-  python3 - <<'PY'
-import json, secrets
+TOKENS_FILE="${GW_TOKENS_FILE:-$DIR/tokens.json}"
+
+if [ ! -f "$TOKENS_FILE" ]; then
+  python3 - "$TOKENS_FILE" <<'PY'
+import json, secrets, sys
 agents = ["owner", "coordinator"]
 tokens = {a: secrets.token_urlsafe(32) for a in agents}
-with open("tokens.json", "w") as f:
+with open(sys.argv[1], "w") as f:
     json.dump(tokens, f, indent=2)
-print("generated tokens.json (owner + coordinator)")
+print(f"generated {sys.argv[1]} (owner + coordinator)")
 PY
-  chmod 600 tokens.json
+  chmod 600 "$TOKENS_FILE"
 fi
 
 PORT="${GW_PORT:-8787}"
@@ -31,6 +33,7 @@ After=network-online.target
 WorkingDirectory=$DIR
 Environment=GW_BIND=$BIND
 Environment=GW_PORT=$PORT
+Environment=GW_TOKENS_FILE=$TOKENS_FILE
 ExecStart=/usr/bin/python3 $DIR/gateway.py
 Restart=on-failure
 RestartSec=3
@@ -49,4 +52,4 @@ else
   echo "or install a systemd user service:  ./install.sh --service"
 fi
 echo "dashboard: http://127.0.0.1:$PORT/dashboard"
-echo "tokens: $DIR/tokens.json (chmod 600; distribute per-agent tokens from there)"
+echo "tokens: $TOKENS_FILE (chmod 600; distribute per-agent tokens from there)"
