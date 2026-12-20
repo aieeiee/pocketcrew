@@ -22,6 +22,9 @@ AI 에이전트가 셋팅을 도울 때는 아래 순서로 읽으세요.
   실행블록 보고 규칙이 담긴 완성형 안내문.
 - [휴대폰 앱 에이전트 프롬프트](prompts/mobile-agent.md): 확인 주기,
   결정/아웃풋/블로커 보고 예시, 협업 규칙.
+- [코딩 에이전트 셋팅 자동화](docs/coding-agent-setup.md): Claude Code/Codex류에
+  규칙 파일 주입(AGENTS.md·CLAUDE.md 마커), 세션 시작 인박스 확인(pc-session-start.sh),
+  5분 heartbeat(pc-heartbeat.sh·cron/launchd 템플릿)를 한 줄로 셋팅.
 
 ## 개발·운영
 

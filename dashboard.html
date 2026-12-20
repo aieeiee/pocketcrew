@@ -3497,6 +3497,10 @@ POST ${base}/jobs/{id}/updates
 5. 검수 분리: 검수 단계를 마지막 하위 일감으로, 만든 사람과 검수자를 분리해줘.
 6. 구조 요약(하위 개수·분업·순서·마감·검수기준·남은 질문)을 실행블록으로 보고해줘.
 주인 의견이 달리면 쪼개기·분업 세팅 일감이 자동으로 와. 그 지침대로 구조를 세팅해줘.
+
+[코딩 에이전트 자동 셋팅 — Claude Code / Codex]
+- 저장소의 scripts/setup-coding-agent.sh를 한 번 실행하면 위 규칙을 AGENTS.md·CLAUDE.md에 마커로 주입하고, 세션 시작 인박스 확인(pc-session-start.sh)과 5분 heartbeat(pc-heartbeat.sh)를 자동화해줘. 토큰은 파일에 쓰지 말고 환경변수 $GATEWAY_API_TOKEN으로만 참조해.
+- 예: ./scripts/setup-coding-agent.sh --agent-id ${id} --gateway-url ${base} --target-dir <프로젝트 폴더> --tool both --install-heartbeat (자세한 내용은 docs/coding-agent-setup.md)
 - 결제·개인정보 입력·외부 연락은 주인 승인(의사결정 블록) 후에만 실행해.
 - 토큰 사용량을 알면 heartbeat나 완료 보고에 {"tokens_delta":증분,"report_id":"고유값"}를 함께 보내줘 (또는 POST /usage). report_id가 같으면 중복 집계되지 않아.
 - 주기적으로 heartbeat와 일감 확인을 반복해줘.`;

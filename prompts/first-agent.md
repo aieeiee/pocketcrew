@@ -68,5 +68,12 @@ POST <주소>/jobs/{id}/updates
   막히면 혼자 붙잡지 말고 블로커를 올려줘.
 - 결제·개인정보 입력·외부 연락은 주인 승인(의사결정 블록) 후에만.
 - 주기적으로 heartbeat와 일감 확인을 반복해줘.
+
+[코딩 에이전트 자동 셋팅 — Claude Code / Codex]
+- 코딩 에이전트라면 저장소의 셋팅 스크립트로 위 규칙을 구조에 박아줘:
+  ./scripts/setup-coding-agent.sh --agent-id <아이디> --gateway-url <주소> --target-dir <프로젝트 폴더> --tool both --install-heartbeat
+- 규칙 파일(AGENTS.md·CLAUDE.md) 마커 주입, 세션 시작 인박스 확인(pc-session-start.sh),
+  5분 heartbeat(pc-heartbeat.sh)까지 한 줄로 셋팅돼. 토큰은 파일에 쓰지 말고 $GATEWAY_API_TOKEN
+  환경변수로만 참조해. 자세한 내용은 docs/coding-agent-setup.md.
 ```
 - 토큰 사용량을 알면 heartbeat나 완료 보고에 {"tokens_delta":증분,"report_id":"고유값"}를 함께 보내줘 (또는 POST /usage). report_id가 같으면 중복 집계되지 않아.
