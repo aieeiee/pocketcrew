@@ -33,6 +33,9 @@ MCP(Model Context Protocol)는 외부 에이전트가 PocketCrew(에이전트 �
 
 MCP로 열리는 것은 조회·claim·실행블록·완료·메시지뿐입니다.
 승인, 삭제, 토큰 발급, 에이전트 등록 도구는 일부러 없습니다.
+파일·청크 업로드 도구도 없습니다(도구는 JSON 본문만 보냄) — 파일 업로드는
+[API.md](API.md)의 REST 업로드 경로(`POST /jobs/{id}/files`, `POST /jobs/{id}/uploads`)를
+직접 호출하세요. `gwctl.py` CLI에도 업로드 명령이 없습니다.
 연결된 에이전트는 자기 권한 안에서만 일합니다.
 
 ## 연결 방법 1: 로컬 stdio

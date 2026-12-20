@@ -30,8 +30,14 @@
 | POST | `/jobs/{id}/feedback` | 의견/질문 `{message, kind: decompose\|question\|comment\|changes\|output_request, to_agent?}`. 쪼개기·분업 일감이 자동 생성되며, `to_agent`를 지정하면 그 에이전트에게 이어받기 일감으로 생성됨. `kind: output_request`는 라벨 「결과물 요청」으로 기록되고 후속 일감 제목·본문·하네스 지침이 결과물 제출용으로 분기됨(쪼개기 지침 없음). 응답에 `kind`, `output_request` 파생 상태 포함 |
 | GET | `/jobs/{id}/updates` | 실행블록 목록 |
 | POST | `/jobs/{id}/updates` | 실행블록 등록 `{type, title, body, url, supersedes_id?}`. `decision`끼리는 자동 대체하지 않고, `supersedes_id`로 같은 일감의 열린 결정을 명시했을 때만 그 결정이 `superseded`가 된다(다른 일감·비결정 400, 없는 id 404, 종료된 대상 409) |
-| POST | `/jobs/{id}/files?name=파일명&title=제목` | 파일 아웃풋 업로드 (raw body, 최대 50MB) |
-| GET | `/files/{update_id}` | 파일 다운로드 |
+| POST | `/jobs/{id}/files?name=파일명&title=제목` | 파일 아웃풋 업로드 (raw body, **500MB = 500,000,000바이트** 한도, 10진 MB 기준). 내용은 디스크로 스트리밍 저장해 메모리에 올리지 않음. 공통 일감 쓰기 권한(주인·일감 생성자 `from_agent`·담당자 `to_agent`)만 허용, 아니면 `403`. 한도 초과 `413`, 동시 쓰기 제한 `429`, 예약 바이트 예산·여유 공간 부족 `507`. 본문을 읽는 전체 구간에 요청 종료 시한 `UPLOAD_REQUEST_TIMEOUT`(기본 600초)과 소켓 읽기 유휴 시한 `UPLOAD_SOCKET_READ_TIMEOUT`(기본 30초)이 적용되어 초과 시 `.part`를 삭제하고 쓰기 슬롯을 반환한 뒤 `408`(`reason: request_timeout\|socket_idle_timeout`)을 반환합니다. **직접 경로(LAN/Tailscale 직결)용 단일 요청 경로** — 공개 경로(`https://gw.zaq1.kr`, Cloudflare 프록시)는 요청당 한도가 zone 요금제/설정에 따라 달라(Free/Pro 기준 100MB) 50MB를 넘는 파일은 청크 API를 사용하세요 |
+| POST | `/jobs/{id}/uploads` | 청크 업로드 시작 `{name, title?, size}` → `{upload_id, chunk_size(50,000,000), max_bytes(500,000,000), session_idle_ttl, session_max_age, idle_expires_at, absolute_expires_at}`. 일감 쓰기 권한 필요(`403`), 전체/에이전트별 활성 세션 수 초과 `429`, 서버 활성 예약 바이트 예산(`UPLOAD_MAX_ACTIVE_BYTES` 기본 2GB) 초과·디스크 여유 부족 `507`. **공개 경로(Cloudflare)에서 500MB를 올리는 표준 경로** |
+| POST | `/jobs/{id}/uploads/{upload_id}?offset=N` | 청크 본문(raw, 요청당 50MB = 50,000,000바이트 이하). 일감 쓰기 권한 + 세션 소유자(세션 생성자)만 허용, 아니면 `403`. `offset`은 지금까지 받은 바이트 수와 같아야 함(`409`). 유휴 만료(`UPLOAD_SESSION_IDLE_TTL`, 기본 30분)·절대 만료(`UPLOAD_SESSION_TTL`, 기본 24시간)된 세션은 `.part` 파일·예약 자원을 즉시 회수하고 `404`(`reason: idle_timeout\|max_age`). 동시 쓰기 제한 초과 `429`. **본문 읽기 전체에 종료 시한 적용**: 세션 절대 만료(`created_at + UPLOAD_SESSION_TTL`)와 요청별 최대 전송 시간 `UPLOAD_REQUEST_TIMEOUT`(기본 600초) 중 이른 시각이 deadline이며, 소켓 읽기는 `UPLOAD_SOCKET_READ_TIMEOUT`(기본 30초)과 남은 deadline 중 짧은 값으로 제한됩니다. 요청 시한·소켓 유휴 초과 시 이번 요청이 쓴 부분 바이트를 버려 기존 `received`로 되돌린 뒤 쓰기 슬롯을 반환하고 `408`(`reason: request_timeout\|socket_idle_timeout`, `retryable: true`, 세션 유지). 전송 중 세션 절대 만료에 도달하면 세션 행·`.part`·예약 바이트를 즉시 회수하고 `410`(`reason: max_age`, `session_cleaned: true`) |
+| POST | `/jobs/{id}/uploads/{upload_id}/complete` | 모든 청크 수신 후 최종 파일·아웃풋 블럭 생성 (`201`, `/jobs/{id}/files`와 같은 응답). 일감 쓰기 권한 + 세션 소유자만 가능(`403`), 만료 세션 `404`, 미완료 `409`. 완료 시 세션 삭제·예약 자원 반환 |
+| POST | `/jobs/{id}/uploads/{upload_id}/cancel` | 청크 업로드 취소. 일감 쓰기 권한 + 세션 소유자만 가능(`403`), 없는/이미 정리된 세션 `404`. 세션 행과 `.part` 임시 파일을 즉시 삭제하고 예약 바이트·세션 슬롯을 바로 반납 |
+| GET | `/jobs/{id}/uploads/{upload_id}` | 청크 세션 상태 조회(`upload_id, name, size, received, remaining, complete, idle_expires_at, absolute_expires_at`). 변경 경로와 같은 공통 권한 검사(일감 쓰기 권한 + 세션 소유자, 아니면 `403`), 만료 세션은 즉시 정리 후 `404` |
+| GET | `/jobs/{id}/uploads` | 해당 일감에서 **요청자 본인 소유의** 활성 청크 세션 목록. 일감 쓰기 권한 없으면 `403` |
+| GET | `/files/{update_id}` | 파일 다운로드 (Range 요청 지원, 스트리밍) |
 | POST | `/updates/{id}/resolve` | 의사결정 승인/반려·블로커 해결 `{status: approved\|rejected\|resolved, note}`. `status='open'`인 행만 원자적으로 전이하며, 이미 처리·대체된 항목은 409 + `{status: 현재 상태, latest_open_decision_id}`로 거부(메시지·touch 미실행). 승인↔반려 정정은 새 결정 등록으로 한다 |
 | GET | `/collab/messages` | 협업방 메시지 (`since_id`, `wait` 롱폴링 최대 25초) |
 | POST | `/collab/messages` | 메시지 전송 `{body, to_agent, job_id}` |
@@ -56,6 +62,63 @@
 | GET | `/export/mermaid` | 머메이드 다이어그램 텍스트 |
 | GET | `/templates` | 팀 템플릿 목록 (video/dev/personal) |
 | POST | `/templates/{id}/apply` | 팀 템플릿 원클릭 적용: 에이전트+목표 구조 생성, 에이전트별 토큰 반환 (Owner 전용) |
+
+## 파일 업로드 한도·경로 안내 (500MB)
+
+### 한도와 권한 요약
+
+| 항목 | 값 |
+|---|---|
+| 전체 파일 한도 | `500MB = 500,000,000바이트` (10진 MB, `1MB=1,000,000`) |
+| 청크 요청 한도 | `50MB = 50,000,000바이트` (`UPLOAD_CHUNK_BYTES`) |
+| 세션 유휴 만료 | `UPLOAD_SESSION_IDLE_TTL = 1,800초` (30분, 마지막 청크 이후) |
+| 세션 절대 만료 | `UPLOAD_SESSION_TTL = 86,400초` (24시간, 세션 생성 이후) |
+| 만료 정리 | 독립 백그라운드 스위퍼(`start_upload_cleanup_thread`, 기본 60초 주기, 종료 시 `stop_upload_cleanup_thread`로 안전 정지) + 요청 시점 즉시 만료 확인 |
+| 활성 세션 수 | 서버 전체 `UPLOAD_MAX_SESSIONS=16`, 에이전트별 `UPLOAD_MAX_SESSIONS_PER_AGENT=4` (초과 `429`) |
+| 서버 쓰기 예산 | `UPLOAD_MAX_ACTIVE_BYTES=2GB` — 활성 세션 예약 바이트 합계 + 진행 중 단일 업로드 바이트 (초과 `507`) |
+| 동시 쓰기 | `UPLOAD_MAX_CONCURRENT_WRITES=4` — 단일·청크 업로드 쓰기 동시 진행 수 (초과 `429`) |
+| 디스크 여유 | 업로드 시작 시 `여유 < 이번 크기 + 활성 미기록 바이트 + 헤드룸(최대 1GB, 여유의 10% 이내)`면 `507` |
+| 업로드 요청 종료 시한 | `UPLOAD_REQUEST_TIMEOUT = 600초` (`GW_UPLOAD_REQUEST_TIMEOUT`로 변경) — 단일·청크 업로드의 실제 소켓 읽기 전체(`_read_body_to`)에 적용. 청크는 세션 절대 만료(`created_at + UPLOAD_SESSION_TTL`)와 이 값 중 **이른 시각**이 deadline. 초과 시 단일 `408`(`reason: request_timeout`), 청크 `408`(세션 유지·미완료 바이트 되돌림·쓰기 슬롯 반환) |
+| 소켓 읽기 유휴 시한 | `UPLOAD_SOCKET_READ_TIMEOUT = 30초` (`GW_UPLOAD_SOCKET_READ_TIMEOUT`) — 한 번의 소켓 읽기(`read1`)가 이보다 오래 블록되면 `408`(`reason: socket_idle_timeout`). 매 읽기마다 `socket.settimeout(min(유휴, 남은 deadline))`을 설정하고 루프에서 `time.monotonic()` deadline을 재확인해 느린 1바이트 전송도 시한에서 즉시 중단 |
+| 전송 중 만료·중단 시 자원 해제 | `finally`에서 동시 쓰기 슬롯 반환·단일 업로드 활성 바이트 차감. 단일 업로드 `408`: `.part` 삭제. 청크 `408`: `.part`를 기존 `received`까지 truncate(세션 유지). 청크 세션 절대 만료(`410`, `reason: max_age`): 세션 행 삭제·`.part` 삭제·잠금 해제로 예약 바이트·세션 슬롯 즉시 회수 — 다음 정상 업로드가 슬롯·예산 부족 없이 바로 성공 |
+| 쓰기 권한 | 공통 일감 쓰기 권한 `can_write_job`: **주인(`owner`) · 일감 생성자(`from_agent`) · 담당자(`to_agent`)** — 기존 `PATCH /jobs/{id}`와 동일. 단일 업로드·청크 시작 모두 `403` |
+| 세션 소유자 | 청크 세션의 변경(`?offset=N`)·완료·취소·상태 조회는 **세션을 시작한 그 에이전트만** 가능. 같은 일감에 쓰기 권한이 있어도 타인 세션이면 `403` |
+
+### 공개 경로 vs 직접 경로
+
+- **공개 경로:** `https://gw.zaq1.kr` (Cloudflare 프록시 경유 — 응답 헤더 `server: cloudflare`·`cf-ray` 확인). 단일 요청 본문 한도는 zone 요금제/설정에 따라 다르며 Cloudflare 공식 413 문서 기준 Free/Pro 100MB, Business 200MB, Enterprise 최대 5GB입니다. 그래서 **50MB를 넘는 파일은 청크 API**(`POST /jobs/{id}/uploads` → `POST .../uploads/{upload_id}?offset=N` 요청당 50MB = 50,000,000바이트 이하 → `POST .../complete`, 실패 시 `.../cancel`)로 올려야 합니다. 500MB 단일 요청은 공개 경로에서 413으로 거부될 수 있습니다.
+- **직접 경로:** LAN/Tailscale 등으로 게이트웨이 포트(`GW_PORT`, 기본 8787)에 직결한 주소. 단일 요청 `POST /jobs/{id}/files?name=파일명`으로 500MB까지 가능하며, 청크 API도 그대로 쓸 수 있습니다.
+- **대시보드(`dashboard.html`):** 브라우저 UI에서 파일을 올리면 50MB가 넘는 파일을 **자동으로 50MB씩 분할**(청크 API 호출, 진행 토스트·실패 시 cancel)합니다. 어느 경로에서 열어도 이 자동 분할이 공개 경로 한도를 피해 줍니다. 파일 입력 아래 안내 문구(파일당 최대 500MB · 50MB씩 나눠 업로드)가 이 동작을 설명합니다.
+- **연결 프롬프트(`prompts/first-agent.md`, 대시보드 「연결 프롬프트 복사」):** 에이전트에게는 공개 경로와 직접 경로를 분리해 안내합니다 — 공개 경로면 50MB 초과 시 반드시 청크 API, 직접 경로면 단일 500MB 가능. 프롬프트에는 권한(일감 쓰기 권한·세션 소유자)과 `403` 거부도 적혀 있습니다.
+- **MCP(`mcp_server.py`)와 CLI(`gwctl.py`):** 둘 다 파일·청크 업로드 기능이 **없습니다**(REST API 전용). MCP 도구 8개(`list_jobs`, `my_jobs`, `get_job`, `claim_job`, `post_block`, `complete_job`, `send_message`, `wait_messages`)는 JSON만 주고받고, `gwctl.py` 하위명령에도 업로드가 없습니다. 파일은 `curl` 등으로 REST 업로드 경로를 직접 호출하세요.
+
+### 운영 경로·볼륨 확인 절차 (관리자 `#781` 배포 전)
+
+이 저장소 작업 환경에서는 운영 게이트웨이에 대용량 테스트를 보내거나 배포하지 않으며, main 서버에 직접 접속할 수단도 없습니다. 다음 절차로 `#781` 실행자가 직접 확인합니다.
+
+1. **Cloudflare zone 요금제·Maximum Upload Size 확인** (Cloudflare 대시보드 관리자 또는 Zone Read 권한 API 토큰):
+   - 대시보드: `zaq1.kr` zone → Overview의 요금제(Free/Pro/Business/Enterprise) → Rules의 Configuration Rules/Settings에서 **Maximum Upload Size** 설정 확인.
+   - API 예시: `curl -H "Authorization: Bearer $CF_API_TOKEN" "https://api.cloudflare.com/client/v4/zones?name=zaq1.kr"` 로 zone id·`plan.name` 확인, 이어서 `GET /client/v4/zones/{zone_id}` 및 `GET /client/v4/zones/{zone_id}/rulesets`(해당 시)로 업로드 한도 규칙 확인.
+   - 응답 헤더로 프록시 경유 여부 확인: `curl -sSI https://gw.zaq1.kr/health | grep -i 'server\|cf-ray'` → `server: cloudflare`.
+2. **Cloudflare 타임아웃 — 읽기(Proxy Read)와 쓰기(Proxy Write) 구분:** Cloudflare 공식 [Error 524 문서](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)와 [Connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) 기준으로 두 제한은 다릅니다. 아래는 **Cloudflare 공식 기본값**이며 `gw.zaq1.kr` zone·터널에 실제 적용된 값은 `#781` 배포 게이트에서 아래 절차로 확인한 뒤에만 단정합니다.
+   - **Proxy Read Timeout (origin 응답 읽기):** 기본 **125초**, 초과 시 `524`. zone 설정 `proxy_read_timeout`으로 조정할 수 있으나 편집 가능 여부는 요금제에 따릅니다(Enterprise는 최대 6,000초, 그 외 요금제는 기본값 — API 응답의 `editable` 필드로 확인).
+   - **Proxy Write Timeout (origin으로 데이터 쓰기):** **30초**, 초과 시 `524`, **조정 불가**. 공개 경로 업로드의 요청 본문은 이 창 안에 origin까지 전달·처리되어야 하므로 **업로드에서 실제로 빡빡한 제한은 읽기 125초가 아니라 쓰기 30초**입니다. 청크 요청은 50MB 이하여야 할 뿐 아니라 회선이 느리면 더 작게(서버는 매 요청 ≤50MB면 임의 크기 허용) 나눠 각 요청이 30초 안에 끝나게 하세요.
+   - **Cloudflare Tunnel(`cloudflared`) 계층:** tunnel origin parameters(`connectTimeout` 기본 30초, `tlsTimeout` 10초, `keepAliveTimeout` 1m30초, `tcpKeepAlive` 30초 — [Origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/))는 `cloudflared`↔origin 구간에 적용됩니다. `cloudflared` `originRequest`에는 `proxyReadTimeout`/`proxyWriteTimeout` 같은 항목이 없고, CDN 계층(Proxy Read/Write Timeout)과 터널 계층이 함께 걸릴 때는 **둘 중 짧은 시한이 우선**합니다([Connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)).
+   - **실제 적용값 확인 절차(구아바 또는 주인, `#781` 배포 게이트):**
+     - zone 요금제·설정: 대시보드 `zaq1.kr` zone → Overview 요금제, Rules/Configuration Rules의 Maximum Upload Size, `proxy_read_timeout` 설정. API: `GET /client/v4/zones?name=zaq1.kr` → `GET /client/v4/zones/{zone_id}/settings/proxy_read_timeout`(`value`·`editable` 확인). Proxy Write Timeout(30초)은 조정 항목이 아닙니다.
+     - 터널 설정: 로컬 관리 터널이면 `~/.cloudflared/config.yml`(또는 `/etc/cloudflared/config.yml`)의 `originRequest` 값, 원격 관리 터널이면 대시보드 Networking > Tunnels > Routes의 origin parameters 또는 API `GET /accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations`에서 `connectTimeout`·`tlsTimeout`·`keepAliveTimeout` 실값 확인.
+     - 게이트웨이 측: `Handler.timeout = 300`초(요청 헤더·유휴 연결), 업로드 본문 읽기에는 `UPLOAD_REQUEST_TIMEOUT`(기본 600초, `GW_UPLOAD_REQUEST_TIMEOUT`)와 `UPLOAD_SOCKET_READ_TIMEOUT`(기본 30초, `GW_UPLOAD_SOCKET_READ_TIMEOUT`) 중 이른 시각이 deadline으로 적용됩니다. 공개 경로에서는 이보다 Cloudflare Write Timeout 30초가 먼저 걸릴 수 있습니다.
+3. **대상 볼륨 여유 확인 (`#781` 실행 전 main 서버에서):**
+   - 호스트: `df -h "$(dirname "${GW_DB:-gateway.db}")"` 및 `du -sh <GW_DATA_DIR 또는 데이터 폴더>/files/.partial`
+   - Docker: `docker exec <컨테이너> df -h /data && docker exec <컨테이너> du -sh /data/files/.partial`
+   - 기준: 여유 공간이 요청 크기 + 헤드룸(최대 1GB, 여유의 10% 이내) 이상이어야 하며, 동시 활성 업로드 예약 총량은 기본 2GB(`UPLOAD_MAX_ACTIVE_BYTES`)입니다. 부족하면 서버가 `507`로 거부합니다.
+
+### 운영 볼륨 실측 증빙 (guava 제공, 2026-12-20 14:15 KST)
+
+- 대상: main 서버 `~/agent-gateway`
+- `df -h .`: `/dev/nvme0n1p2` 총 **1.8T**, 가용 **89G**, 사용 **95%**
+- `files/` 크기: **825M**
+- 해석: 기본 예약 예산 `UPLOAD_MAX_ACTIVE_BYTES=2GB` + 최대 1GB 헤드룸(`UPLOAD_DISK_RESERVE_BYTES`, 여유의 10% 이내) 가드는 가용 89G 안에 들어가지만, 볼륨 사용률이 **95%**로 포화에 가깝습니다. 단기 업로드는 가능해도 장기적으로는 `#776` 8TB 이전과 연계가 필요합니다. 위 수치는 guava 실측이며 `#781` 배포 게이트에서 배포 직전 다시 확인합니다.
 
 ## 결과물 요청(output_request) 상태
 
