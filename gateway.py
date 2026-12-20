@@ -861,6 +861,21 @@ def init_db():
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS file_folders (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            name        TEXT    NOT NULL,
+            parent_id   INTEGER,
+            scope       TEXT    NOT NULL DEFAULT 'shared',
+            owner_agent TEXT,
+            created_by  TEXT    NOT NULL,
+            created_at  TEXT    NOT NULL,
+            updated_at  TEXT    NOT NULL,
+            sort_order  INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS file_folders_name_uq
+            ON file_folders(scope, COALESCE(parent_id, 0), name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS file_folders_order
+            ON file_folders(scope, parent_id, sort_order, id);
         """)
         job_cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
         for col, ddl in (("parent_id", "INTEGER"),
@@ -872,6 +887,14 @@ def init_db():
                          ("version", "INTEGER NOT NULL DEFAULT 1")):
             if col not in job_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
+        # #804/#803: file vault folders. Logical grouping only -- existing
+        # file rows keep folder_id NULL (unclassified); file_path/URL untouched.
+        ucols = {r[1] for r in conn.execute("PRAGMA table_info(job_updates)")}
+        if "folder_id" not in ucols:
+            conn.execute("ALTER TABLE job_updates ADD COLUMN folder_id INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS job_updates_folder_id"
+                     " ON job_updates(folder_id)"
+                     " WHERE folder_id IS NOT NULL")
         # Backfill follow-up -> source links for pre-existing jobs.
         for r in conn.execute(
                 "SELECT id,title,idempotency_key FROM jobs"
@@ -1519,6 +1542,38 @@ def job_write_denied(agent, job):
         return None
     return {"error": "no write permission for this job",
             "job_id": job.get("id") if job else None}
+
+
+# -- file vault folders (#804, design #803) ---------------------------------
+MAX_FOLDER_DEPTH = 1   # v1: flat folders (parent_id must stay NULL)
+FOLDER_NAME_MAX = 60
+
+
+def _folder_name_error(name):
+    """Validation message for a folder name, or None when valid."""
+    if not isinstance(name, str) or not name.strip():
+        return "name is required"
+    cleaned = name.strip()
+    if len(cleaned) > FOLDER_NAME_MAX:
+        return "name too long (max 60)"
+    if cleaned in (".", "..") or any(
+            ord(c) < 32 or ord(c) == 127 or c in "/\\" for c in cleaned):
+        return "name contains invalid characters"
+    return None
+
+
+def _folder_view(row, file_count=0):
+    """Public shape of a file_folders row (#803 §4.2)."""
+    d = row_dict(row) if not isinstance(row, dict) else dict(row)
+    return {"id": d["id"], "name": d["name"],
+            "parent_id": d.get("parent_id"), "depth": 1,
+            "scope": d.get("scope") or "shared",
+            "owner_agent": d.get("owner_agent"),
+            "created_by": d.get("created_by"),
+            "created_at": d.get("created_at"),
+            "updated_at": d.get("updated_at"),
+            "sort_order": d.get("sort_order") or 0,
+            "file_count": int(file_count or 0)}
 
 
 def unfinished_blockers(job, by_id=None):
@@ -4247,6 +4302,8 @@ class Handler(BaseHTTPRequestHandler):
                 if payload is None:
                     return self.send_json(404, {"error": "job not found"})
                 return self.send_json(200, payload)
+            if path == "/folders":
+                return self.list_folders()
             if path == "/files":
                 return self.list_files(qs)
             if path.startswith("/files/"):
@@ -4377,8 +4434,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.proxy_service(agent, parsed)
         return self.send_json(404, {"error": "not found"})
 
-    do_DELETE = do_PUT
     do_PATCH = do_PUT
+
+    def do_DELETE(self):
+        if DEMO:
+            return self.send_json(403, {"error": "demo mode is read-only"})
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        agent = self.require_auth()
+        if agent is None:
+            return
+        if path.startswith("/svc/"):
+            return self.proxy_service(agent, parsed)
+        m = re.match(r"^/folders/(\d+)$", path)
+        if m:
+            return self.delete_folder(agent, int(m.group(1)))
+        return self.send_json(404, {"error": "not found"})
 
     def proxy_service(self, agent, parsed):
         import http.client, socket, select
@@ -4520,6 +4591,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.upload_chunk(agent, job_id, upload_id,
                                          parse_qs(parsed.query))
             body = self.read_json()
+            if path == "/folders":
+                return self.create_folder(agent, body)
+            fm = re.match(r"^/folders/(\d+)/files$", path)
+            if fm:
+                return self.move_files_to_folder(agent, int(fm.group(1)),
+                                                 body)
             if chatrooms and chatrooms.owns("POST", path):
                 return chatrooms.handle_post(self, agent, path, body)
             if path == "/pair/approve":
@@ -5633,8 +5710,263 @@ class Handler(BaseHTTPRequestHandler):
             active.append(self._upload_session_view(row))
         return self.send_json(200, {"uploads": active})
 
+    # -- file folders (#804, design #803) ---------------------------------
+    def list_folders(self):
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT f.*, (SELECT COUNT(*) FROM job_updates u"
+                " WHERE u.folder_id=f.id AND u.file_path IS NOT NULL"
+                " AND u.file_path!='') AS file_count"
+                " FROM file_folders f"
+                " ORDER BY f.sort_order, f.name COLLATE NOCASE, f.id").fetchall()
+            folders = [_folder_view(r, r["file_count"]) for r in rows]
+            unclassified = conn.execute(
+                "SELECT COUNT(*) FROM job_updates"
+                " WHERE folder_id IS NULL AND file_path IS NOT NULL"
+                " AND file_path!=''").fetchone()[0]
+        return self.send_json(200, {
+            "folders": folders,
+            "unclassified": {"file_count": unclassified},
+            "max_depth": MAX_FOLDER_DEPTH})
+
+    @staticmethod
+    def _folder_row(conn, folder_id):
+        return row_dict(conn.execute(
+            "SELECT * FROM file_folders WHERE id=?",
+            (folder_id,)).fetchone())
+
+    @staticmethod
+    def _can_modify_folder(agent, folder):
+        return (agent == "owner" or is_admin(agent)
+                or folder.get("created_by") == agent
+                or (folder.get("owner_agent") is not None
+                    and folder.get("owner_agent") == agent))
+
+    @staticmethod
+    def _folder_duplicate(conn, name, exclude_id=None):
+        sql = ("SELECT id FROM file_folders WHERE scope='shared'"
+               " AND COALESCE(parent_id,0)=0 AND name=? COLLATE NOCASE")
+        params = [name]
+        if exclude_id is not None:
+            sql += " AND id!=?"; params.append(exclude_id)
+        row = conn.execute(sql + " ORDER BY id LIMIT 1", params).fetchone()
+        return row[0] if row else None
+
+    def create_folder(self, agent, body):
+        if not isinstance(body, dict):
+            return self.send_json(400, {"error": "name is required"})
+        if body.get("parent_id") is not None:
+            return self.send_json(400, {
+                "error": "nested folders are not supported (max_depth=1)",
+                "max_depth": MAX_FOLDER_DEPTH})
+        err = _folder_name_error(body.get("name"))
+        if err:
+            return self.send_json(400, {"error": err})
+        name = body["name"].strip()
+        sort_order = 0
+        if "sort_order" in body and body["sort_order"] is not None:
+            sort_order = body["sort_order"]
+            if isinstance(sort_order, bool) or not isinstance(sort_order, int):
+                return self.send_json(400,
+                                      {"error": "sort_order must be an integer"})
+        ts = now_iso()
+        with _lock, db() as conn:
+            existing = self._folder_duplicate(conn, name)
+            if existing is not None:
+                return self.send_json(409, {
+                    "error": "folder name already exists",
+                    "existing_id": existing})
+            try:
+                cur = conn.execute(
+                    "INSERT INTO file_folders(name,parent_id,scope,"
+                    "owner_agent,created_by,created_at,updated_at,sort_order)"
+                    " VALUES(?,NULL,'shared',NULL,?,?,?,?)",
+                    (name, agent, ts, ts, sort_order))
+            except sqlite3.IntegrityError:
+                existing = self._folder_duplicate(conn, name)
+                return self.send_json(409, {
+                    "error": "folder name already exists",
+                    "existing_id": existing})
+            folder = self._folder_row(conn, cur.lastrowid)
+        return self.send_json(201, {"folder": _folder_view(folder, 0)})
+
+    def update_folder(self, agent, folder_id, body):
+        if not isinstance(body, dict):
+            body = {}
+        with _lock, db() as conn:
+            folder = self._folder_row(conn, folder_id)
+            if folder is None:
+                return self.send_json(404, {"error": "folder not found",
+                                            "folder_id": folder_id})
+            if not self._can_modify_folder(agent, folder):
+                return self.send_json(
+                    403, {"error": "not allowed to modify this folder"})
+            if body.get("parent_id") is not None:
+                return self.send_json(400, {
+                    "error": "nested folders are not supported (max_depth=1)",
+                    "max_depth": MAX_FOLDER_DEPTH})
+            sets, params = [], []
+            if "name" in body:
+                err = _folder_name_error(body.get("name"))
+                if err:
+                    return self.send_json(400, {"error": err})
+                name = body["name"].strip()
+                dup = self._folder_duplicate(conn, name,
+                                             exclude_id=folder_id)
+                if dup is not None:
+                    return self.send_json(409, {
+                        "error": "folder name already exists",
+                        "existing_id": dup})
+                sets.append("name=?"); params.append(name)
+            if "sort_order" in body:
+                so = body["sort_order"]
+                if isinstance(so, bool) or not isinstance(so, int):
+                    return self.send_json(
+                        400, {"error": "sort_order must be an integer"})
+                sets.append("sort_order=?"); params.append(so)
+            if not sets:
+                return self.send_json(400, {"error": "nothing to update"})
+            sets.append("updated_at=?"); params.append(now_iso())
+            params.append(folder_id)
+            try:
+                conn.execute(
+                    f"UPDATE file_folders SET {', '.join(sets)} WHERE id=?",
+                    params)
+            except sqlite3.IntegrityError:
+                dup = None
+                if isinstance(body.get("name"), str):
+                    dup = self._folder_duplicate(
+                        conn, body["name"].strip(), exclude_id=folder_id)
+                return self.send_json(409, {
+                    "error": "folder name already exists",
+                    "existing_id": dup})
+            folder = self._folder_row(conn, folder_id)
+            fc = conn.execute(
+                "SELECT COUNT(*) FROM job_updates WHERE folder_id=?"
+                " AND file_path IS NOT NULL AND file_path!=''",
+                (folder_id,)).fetchone()[0]
+        return self.send_json(200, {"ok": True,
+                                    "folder": _folder_view(folder, fc)})
+
+    def delete_folder(self, agent, folder_id):
+        with _lock, db() as conn:
+            folder = self._folder_row(conn, folder_id)
+            if folder is None:
+                return self.send_json(404, {"error": "folder not found",
+                                            "folder_id": folder_id})
+            if not self._can_modify_folder(agent, folder):
+                return self.send_json(
+                    403, {"error": "not allowed to modify this folder"})
+            moved = conn.execute(
+                "SELECT COUNT(*) FROM job_updates WHERE folder_id=?"
+                " AND file_path IS NOT NULL AND file_path!=''",
+                (folder_id,)).fetchone()[0]
+            # Files return to unclassified (folder_id NULL); no file row or
+            # disk file is deleted, and file_path / id / URL stay unchanged.
+            conn.execute(
+                "UPDATE job_updates SET folder_id=NULL WHERE folder_id=?",
+                (folder_id,))
+            conn.execute("DELETE FROM file_folders WHERE id=?", (folder_id,))
+        return self.send_json(200, {"ok": True, "id": folder_id,
+                                    "unclassified_files": moved})
+
+    @staticmethod
+    def _can_move_file(agent, row, job):
+        return (agent == "owner" or row.get("agent") == agent
+                or can_write_job(agent, job))
+
+    def move_file(self, agent, update_id, body):
+        bad = {"error": "folder_id must be an integer or null"}
+        if not isinstance(body, dict) or "folder_id" not in body:
+            return self.send_json(400, bad)
+        fid = body.get("folder_id")
+        if fid is not None and (isinstance(fid, bool)
+                                or not isinstance(fid, int) or fid < 0):
+            return self.send_json(400, bad)
+        with _lock, db() as conn:
+            row = row_dict(conn.execute(
+                "SELECT * FROM job_updates WHERE id=?",
+                (update_id,)).fetchone())
+            if row is None:
+                return self.send_json(404, {"error": "update not found",
+                                            "update_id": update_id})
+            if not row.get("file_path"):
+                return self.send_json(400, {"error": "update is not a file",
+                                            "update_id": update_id})
+            job = row_dict(conn.execute(
+                "SELECT * FROM jobs WHERE id=?",
+                (row["job_id"],)).fetchone())
+            if not self._can_move_file(agent, row, job):
+                return self.send_json(
+                    403, {"error": "no write permission for this file"})
+            folder = None
+            if fid is not None:
+                folder = self._folder_row(conn, fid)
+                if folder is None:
+                    return self.send_json(404, {"error": "folder not found",
+                                                "folder_id": fid})
+            conn.execute(
+                "UPDATE job_updates SET folder_id=? WHERE id=?"
+                " AND file_path IS NOT NULL AND file_path!=''",
+                (fid, update_id))
+        return self.send_json(200, {
+            "ok": True, "update_id": update_id, "folder_id": fid,
+            "folder_name": folder["name"] if folder else None,
+            "download": f"/files/{update_id}"})
+
+    def move_files_to_folder(self, agent, folder_id, body):
+        bad = {"error": "update_ids must be a non-empty list of integers"
+                        " (max 200)"}
+        raw_ids = body.get("update_ids") if isinstance(body, dict) else None
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return self.send_json(400, bad)
+        ids = []
+        for uid in raw_ids:
+            if isinstance(uid, bool) or not isinstance(uid, int) or uid < 0:
+                return self.send_json(400, bad)
+            if uid not in ids:
+                ids.append(uid)
+        if len(ids) > 200:
+            return self.send_json(400, bad)
+        with _lock, db() as conn:
+            folder = self._folder_row(conn, folder_id)
+            if folder is None:
+                return self.send_json(404, {"error": "folder not found",
+                                            "folder_id": folder_id})
+            # Validate every target before touching anything (atomic).
+            for uid in ids:
+                row = row_dict(conn.execute(
+                    "SELECT * FROM job_updates WHERE id=?", (uid,)).fetchone())
+                if row is None:
+                    return self.send_json(404, {"error": "update not found",
+                                                "update_id": uid})
+                if not row.get("file_path"):
+                    return self.send_json(
+                        400, {"error": "update is not a file", "update_id": uid})
+                job = row_dict(conn.execute(
+                    "SELECT * FROM jobs WHERE id=?",
+                    (row["job_id"],)).fetchone())
+                if not self._can_move_file(agent, row, job):
+                    return self.send_json(
+                        403, {"error": "no write permission for this file",
+                              "update_id": uid})
+            marks = ",".join("?" * len(ids))
+            conn.execute(
+                f"UPDATE job_updates SET folder_id=? WHERE id IN ({marks})"
+                " AND file_path IS NOT NULL AND file_path!=''",
+                (folder_id, *ids))
+        return self.send_json(200, {
+            "ok": True, "folder_id": folder_id,
+            "folder_name": folder["name"], "moved": ids,
+            "count": len(ids)})
+
     def list_files(self, qs):
-        """File vault: every output-block file, newest first."""
+        """File vault: every output-block file, newest first.
+
+        #804: `folder_id=<id|unclassified|none>` filters in SQL *before*
+        LIMIT so files outside the 500-row window still show up. Items gain
+        `folder_id`/`folder_name` and the payload gains `total` (additive).
+        """
         q = (qs.get("q", [""])[0] or "").lower()
         kind = qs.get("kind", [""])[0]
         exts = {"doc": {".md", ".txt", ".pdf", ".doc", ".docx", ".ppt",
@@ -5642,13 +5974,64 @@ class Handler(BaseHTTPRequestHandler):
                 "image": {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"},
                 "video": {".mp4", ".mov", ".webm", ".mkv"},
                 "audio": {".mp3", ".wav", ".m4a", ".ogg"}}
+        folder_mode = None   # None = all, "unclassified", or int folder id
+        folder_info = None
+        if "folder_id" in qs:
+            val = (qs["folder_id"][0] or "").strip()
+            if val.lower() in ("unclassified", "none"):
+                folder_mode = "unclassified"
+                folder_info = "unclassified"
+            else:
+                try:
+                    fid = int(val)
+                except (TypeError, ValueError):
+                    return self.send_json(400, {"error": "invalid folder_id"})
+                if fid < 0:
+                    return self.send_json(400, {"error": "invalid folder_id"})
+                folder_mode = fid
+        limit, offset = 500, 0
+        if "limit" in qs:
+            try:
+                limit = int(qs["limit"][0])
+            except (TypeError, ValueError):
+                return self.send_json(400, {"error": "invalid limit"})
+            if limit < 1 or limit > 2000:
+                return self.send_json(400, {"error": "invalid limit"})
+        if "offset" in qs:
+            try:
+                offset = int(qs["offset"][0])
+            except (TypeError, ValueError):
+                return self.send_json(400, {"error": "invalid offset"})
+            if offset < 0:
+                return self.send_json(400, {"error": "invalid offset"})
+        where = ["u.file_path IS NOT NULL AND u.file_path!=''"]
+        params = []
+        if folder_mode == "unclassified":
+            where.append("u.folder_id IS NULL")
+        elif isinstance(folder_mode, int):
+            where.append("u.folder_id=?")
+            params.append(folder_mode)
+        cond = " AND ".join(where)
         with db() as conn:
+            if isinstance(folder_mode, int):
+                frow = conn.execute(
+                    "SELECT id, name FROM file_folders WHERE id=?",
+                    (folder_mode,)).fetchone()
+                if frow is None:
+                    return self.send_json(404, {"error": "folder not found",
+                                                "folder_id": folder_mode})
+                folder_info = {"id": frow["id"], "name": frow["name"]}
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM job_updates u WHERE {cond}",
+                params).fetchone()[0]
             rows = [row_dict(r) for r in conn.execute(
                 "SELECT u.id, u.job_id, u.agent, u.title, u.file_name,"
-                " u.file_path, u.created_at, j.title AS job_title"
+                " u.file_path, u.created_at, u.folder_id,"
+                " f.name AS folder_name, j.title AS job_title"
                 " FROM job_updates u LEFT JOIN jobs j ON j.id=u.job_id"
-                " WHERE u.file_path IS NOT NULL AND u.file_path!=''"
-                " ORDER BY u.id DESC LIMIT 500")]
+                " LEFT JOIN file_folders f ON f.id=u.folder_id"
+                f" WHERE {cond} ORDER BY u.id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset))]
         out = []
         for r in rows:
             path = _resolve_stored_file(r["file_path"])
@@ -5669,8 +6052,13 @@ class Handler(BaseHTTPRequestHandler):
                 "size": path.stat().st_size if path.exists() else None,
                 "kind": fkind, "ext": ext,
                 "created_at": r["created_at"],
-                "download": f"/files/{r['id']}"})
-        return self.send_json(200, {"files": out})
+                "download": f"/files/{r['id']}",
+                "folder_id": r["folder_id"],
+                "folder_name": r["folder_name"]})
+        payload = {"files": out, "total": total}
+        if folder_info is not None:
+            payload["folder"] = folder_info
+        return self.send_json(200, payload)
 
     def download_file(self, update_id, inline=False):
         with db() as conn:
@@ -5813,6 +6201,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/jobs/"):
                 return self.update_job(agent, int(path.split("/")[2]))
+            fm = re.match(r"^/folders/(\d+)$", path)
+            if fm:
+                return self.update_folder(agent, int(fm.group(1)),
+                                          self.read_json())
+            fm = re.match(r"^/files/(\d+)/folder$", path)
+            if fm:
+                return self.move_file(agent, int(fm.group(1)),
+                                      self.read_json())
             if agent != "owner":
                 return self.send_json(403, {"error": "owner only"})
             if not path.startswith("/agents/"):

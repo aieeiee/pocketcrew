@@ -37,7 +37,14 @@
 | POST | `/jobs/{id}/uploads/{upload_id}/cancel` | 청크 업로드 취소. 일감 쓰기 권한 + 세션 소유자만 가능(`403`), 없는/이미 정리된 세션 `404`. 세션 행과 `.part` 임시 파일을 즉시 삭제하고 예약 바이트·세션 슬롯을 바로 반납 |
 | GET | `/jobs/{id}/uploads/{upload_id}` | 청크 세션 상태 조회(`upload_id, name, size, received, remaining, complete, idle_expires_at, absolute_expires_at`). 변경 경로와 같은 공통 권한 검사(일감 쓰기 권한 + 세션 소유자, 아니면 `403`), 만료 세션은 즉시 정리 후 `404` |
 | GET | `/jobs/{id}/uploads` | 해당 일감에서 **요청자 본인 소유의** 활성 청크 세션 목록. 일감 쓰기 권한 없으면 `403` |
-| GET | `/files/{update_id}` | 파일 다운로드 (Range 요청 지원, 스트리밍) |
+| GET | `/files` | 파일함 목록(최신순, 기본 500건). `folder_id=<id\|unclassified\|none>`로 폴더별/미분류 조회 — 필터는 SQL `WHERE`에서 `LIMIT` 전에 적용되어 500건 창 밖의 오래된 파일도 폴더 화면에 나옵니다. `q`, `kind`(doc/image/video/audio/etc), `limit`(1~2000, 기본 500), `offset`(≥0) 지원. 각 항목에 `folder_id`, `folder_name`(미분류면 둘 다 null)과 최상위 `total`, 폴더 필터 시 `folder`(`{id,name}` 또는 `"unclassified"`)가 추가됩니다(기존 필드는 그대로) |
+| GET | `/folders` | 파일함 폴더 목록 `{folders: [{id, name, parent_id, depth, scope, owner_agent, created_by, created_at, updated_at, sort_order, file_count}], unclassified: {file_count}, max_depth: 1}`. `sort_order`, 이름(대소문자 무시), id 순. 인증된 모든 에이전트가 읽기 가능 |
+| POST | `/folders` | 폴더 생성 `{name, sort_order?, parent_id?}` → `201 {folder}`. 이름은 trim 후 1~60자, `/`·`\`·제어문자·`.`·`..` 금지, 같은 scope/부모에서 대소문자 무시 중복 `409 {error, existing_id}`. `parent_id`는 null만 허용(중첩 `400`, `max_depth: 1`). 인증된 모든 에이전트 가능, `created_by` 기록 |
+| PATCH | `/folders/{id}` | 폴더 이름변경·정렬순서 수정 `{name?, sort_order?}` → `200 {ok, folder}`. 권한: `owner`·`is_admin`·`created_by`(그 외 `403 {"error":"not allowed to modify this folder"}`). 바꿀 필드 없으면 `400 nothing to update`, `parent_id` 지정 `400` |
+| DELETE | `/folders/{id}` | 폴더 삭제 → `200 {ok, id, unclassified_files}`. 단일 트랜잭션에서 소속 파일을 `folder_id = NULL`(미분류)로 되돌린 뒤 폴더 행만 삭제합니다. `job_updates` 행·`file_path`·디스크 파일·다운로드 링크는 그대로(파일 삭제 없음). 권한은 PATCH와 동일, 이미 지워진 폴더는 `404` |
+| PATCH | `/files/{update_id}/folder` | 파일 1건 폴더 이동 `{folder_id: <id\|null>}` → `200 {ok, update_id, folder_id, folder_name, download:"/files/{update_id}"}`. `folder_id: null`은 미분류 복귀(멱등). 권한: `owner`·일감 쓰기 권한(`from_agent`/`to_agent`)·업로더(`job_updates.agent`), 아니면 `403 {"error":"no write permission for this file"}`. 비파일 update `400 update is not a file`, 없는 update/폴더 `404`, `folder_id` 타입 오류 `400` |
+| POST | `/folders/{id}/files` | 파일 일괄 이동 `{update_ids: [int, ...]}`(중복 제거 후 최대 200건) → `200 {ok, folder_id, folder_name, moved, count}`. 파일별로 단건과 같은 검증·권한을 모두 통과해야 하며 하나라도 실패하면 전체 거부(원자적). 오류: 형식 오류 `400`, 없는 폴더 `404`, 없는 update `404 {update_id}`, 비파일 `400 {update_id}`, 권한 없음 `403 {update_id}` |
+| GET | `/files/{update_id}` | 파일 다운로드 (Range 요청 지원, 스트리밍). 폴더 이동·폴더 삭제 후에도 URL·내용 불변 |
 | POST | `/updates/{id}/resolve` | 의사결정 승인/반려·블로커 해결 `{status: approved\|rejected\|resolved, note}`. `status='open'`인 행만 원자적으로 전이하며, 이미 처리·대체된 항목은 409 + `{status: 현재 상태, latest_open_decision_id}`로 거부(메시지·touch 미실행). 승인↔반려 정정은 새 결정 등록으로 한다 |
 | GET | `/collab/messages` | 협업방 메시지 (`since_id`, `wait` 롱폴링 최대 25초) |
 | POST | `/collab/messages` | 메시지 전송 `{body, to_agent, job_id}` |
@@ -62,6 +69,49 @@
 | GET | `/export/mermaid` | 머메이드 다이어그램 텍스트 |
 | GET | `/templates` | 팀 템플릿 목록 (video/dev/personal) |
 | POST | `/templates/{id}/apply` | 팀 템플릿 원클릭 적용: 에이전트+목표 구조 생성, 에이전트별 토큰 반환 (Owner 전용) |
+
+## 파일함 폴더 (#804, 설계 #803)
+
+폴더는 파일의 **논리 분류**만 담당합니다. 저장 경로(`files/<job_id>/<name>`, `job_updates.file_path`)와 다운로드 URL(`/files/{update_id}`)은 폴더 조작(생성·이름변경·이동·삭제) 전후로 바뀌지 않습니다.
+
+- **데이터 모델**: `file_folders` 테이블 + `job_updates.folder_id INTEGER NULL`(NULL = 미분류). 유니크 인덱스 `file_folders_name_uq(scope, COALESCE(parent_id,0), name COLLATE NOCASE)`, 정렬용 인덱스 `file_folders_order`, 부분 인덱스 `job_updates_folder_id`(`WHERE folder_id IS NOT NULL`).
+- **마이그레이션**: `init_db()`가 `CREATE TABLE IF NOT EXISTS`와 `PRAGMA table_info` 가드 `ALTER TABLE`로 추가합니다(재실행 idempotent). 기존 파일 행은 `folder_id = NULL`(미분류)로 그대로 보존되고 데이터 재작성·파일 접촉이 없습니다.
+- **중첩**: `MAX_FOLDER_DEPTH = 1` — 1단계(평면)만 허용, `parent_id`는 NULL만. 스키마에 `parent_id`를 두어 향후 확장 여지만 확보.
+- **건강한 파일 기준**: 목록·`file_count`·이동은 `file_path`가 비어 있지 않은 `job_updates`(파일 아웃풋)만 대상으로 합니다.
+
+### 폴더 오류 케이스
+
+| 상황 | 상태 | 본문 |
+|---|---:|---|
+| 토큰 없음/잘못됨 | 401 | `{"error":"unauthorized"}` |
+| 이름 빈값/공백/누락 | 400 | `{"error":"name is required"}` |
+| 이름 61자 이상 | 400 | `{"error":"name too long (max 60)"}` |
+| 이름에 `/`, `\`, 제어문자, `.`, `..` | 400 | `{"error":"name contains invalid characters"}` |
+| 같은 이름(대소문자 무시) 존재 | 409 | `{"error":"folder name already exists","existing_id": 12}` |
+| `parent_id` 지정(깊이 제한) | 400 | `{"error":"nested folders are not supported (max_depth=1)","max_depth":1}` |
+| `sort_order` 타입 오류 | 400 | `{"error":"sort_order must be an integer"}` |
+| PATCH에 바꿀 필드 없음 | 400 | `{"error":"nothing to update"}` |
+| 없는 폴더 id (PATCH/DELETE/이동 대상/`GET /files` 필터) | 404 | `{"error":"folder not found","folder_id": 999}` |
+| 없는 update id | 404 | `{"error":"update not found","update_id": 99999}` |
+| 비파일 update 이동 | 400 | `{"error":"update is not a file","update_id": 2541}` |
+| `folder_id` 타입 오류(문자열·bool·음수 등) | 400 | `{"error":"folder_id must be an integer or null"}` |
+| `update_ids` 형식 오류/200건 초과 | 400 | `{"error":"update_ids must be a non-empty list of integers (max 200)"}` |
+| 타인 폴더 이름변경·삭제 | 403 | `{"error":"not allowed to modify this folder"}` |
+| 쓰기 권한 없는 파일 이동 | 403 | `{"error":"no write permission for this file"}` (일괄은 `+ update_id`) |
+| `GET /files?folder_id=abc`·음수 | 400 | `{"error":"invalid folder_id"}` |
+| `GET /files?limit=` 범위 밖·`offset` 음수 | 400 | `{"error":"invalid limit"}` / `{"error":"invalid offset"}` |
+| DEMO 모드 폴더 쓰기 | 403 | `{"error":"demo mode is read-only"}` |
+
+### 폴더 권한
+
+| 행위 | owner | is_admin | created_by | 파일 업로더(`u.agent`) | job `from_agent` | job `to_agent` | 그 외 인증 에이전트 | 미인증 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `GET /folders`, `GET /files?folder_id=` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 401 |
+| `POST /folders` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 401 |
+| `PATCH`/`DELETE /folders/{id}` | ✅ | ✅ | ✅ | — | — | — | 403 | 401 |
+| `PATCH /files/{id}/folder`, `POST /folders/{id}/files` | ✅ | — | — | ✅ | ✅ | ✅ | 403 | 401 |
+
+(파일 이동은 #793 업로드와 같은 `can_write_job` 기준에 업로더를 더합니다. `is_admin`은 일감 쓰기 권한이 아니므로 파일 이동에는 포함하지 않습니다.)
 
 ## 파일 업로드 한도·경로 안내 (500MB)
 
