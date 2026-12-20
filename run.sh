@@ -9,16 +9,17 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 PORT="${GW_PORT:-8787}"
 BIND="${GW_BIND:-127.0.0.1}"
+TOKENS_FILE="${GW_TOKENS_FILE:-$DIR/tokens.json}"
 
-if [ ! -f tokens.json ]; then
-  python3 - <<'PY'
-import json, secrets
+if [ ! -f "$TOKENS_FILE" ]; then
+  python3 - "$TOKENS_FILE" <<'PY'
+import json, secrets, sys
 tokens = {a: secrets.token_urlsafe(32) for a in ("owner", "coordinator")}
-with open("tokens.json", "w") as f:
+with open(sys.argv[1], "w") as f:
     json.dump(tokens, f, indent=2)
-print("토큰 생성 완료: tokens.json (권한 600)")
+print(f"토큰 생성 완료: {sys.argv[1]} (권한 600)")
 PY
-  chmod 600 tokens.json
+  chmod 600 "$TOKENS_FILE"
 fi
 
 SEED=""
@@ -39,10 +40,10 @@ if [ -n "$SEED" ]; then
     curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
     sleep 0.3
   done
-  python3 - "$SEED" "$PORT" <<'PY'
+  python3 - "$SEED" "$PORT" "$TOKENS_FILE" <<'PY'
 import json, sys, urllib.request
-seed, port = sys.argv[1], sys.argv[2]
-token = json.load(open("tokens.json"))["owner"]
+seed, port, tokens_file = sys.argv[1], sys.argv[2], sys.argv[3]
+token = json.load(open(tokens_file))["owner"]
 req = urllib.request.Request(
     f"http://127.0.0.1:{port}/templates/{seed}/apply", method="POST",
     data=b"{}", headers={"Authorization": f"Bearer {token}",

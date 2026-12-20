@@ -52,11 +52,25 @@ PUBLIC_STATIC = {
     "/brand/pocketcrew-lockup-dark.svg": "image/svg+xml",
     "/brand/pocketcrew-lockup-light-transparent.svg": "image/svg+xml",
     "/brand/pocketcrew-lockup-dark-transparent.svg": "image/svg+xml",
+    # Browsers, crawlers and mobile "Add to Home Screen" probes request
+    # these conventional root paths directly. Serve the same brand icons
+    # as the manifest links so they never answer 404.
+    "/favicon.ico": "image/png",
+    "/apple-touch-icon.png": "image/png",
+    "/apple-touch-icon-precomposed.png": "image/png",
+}
+
+# Conventional root paths that are aliases of the manifest icons.
+_PUBLIC_STATIC_ALIASES = {
+    "/favicon.ico": "/icon-32.png",
+    "/apple-touch-icon.png": "/icon-180.png",
+    "/apple-touch-icon-precomposed.png": "/icon-180.png",
 }
 
 
 def _public_static_file(path):
     """File behind a PUBLIC_STATIC path, or None when it is not on disk."""
+    path = _PUBLIC_STATIC_ALIASES.get(path, path)
     name = path.lstrip("/")
     candidates = [BASE / name]
     if name.startswith("icon-"):
