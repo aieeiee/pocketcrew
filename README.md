@@ -86,6 +86,30 @@ Tailscale·SSH·기기 연결·첫 에이전트·첫 목표까지, 필요한 것
 [`docs/SETUP.md`](docs/SETUP.md), 프롬프트 모음은
 [`prompts/`](prompts/)에 있어요 (첫 에이전트, 모바일 앱 에이전트 협업).
 
+### 코딩 에이전트(Claude Code / Codex)는 한 줄로 셋팅하세요
+
+프롬프트로 훈육하지 않아도, 설치 한 번으로 게이트웨이 경유 규칙이 구조에 박힙니다.
+규칙 파일(`AGENTS.md`·`CLAUDE.md`) 주입, 세션 시작 인박스 확인, 5분 heartbeat를
+한 줄로 셋팅하세요.
+
+```bash
+./scripts/setup-coding-agent.sh --agent-id <에이전트 id> --gateway-url http://127.0.0.1:8787 --target-dir <프로젝트 폴더> --tool both --install-heartbeat
+```
+
+- 규칙 블록은 마커 기반으로 멱등 주입돼 기존 파일 내용을 보존하고, 블록은 항상 1개만 유지돼요.
+- 토큰은 어떤 파일에도 저장하지 않고 실행 시 환경변수 `$GATEWAY_API_TOKEN`으로만 참조해요.
+- 먼저 바뀔 내용만 보려면 `--dry-run`, 자세한 옵션·`SessionStart` 훅·cron/launchd 등록은
+  [`docs/coding-agent-setup.md`](docs/coding-agent-setup.md)에 있어요.
+
+**검증 체크리스트**
+
+- [ ] `AGENTS.md` / `CLAUDE.md`에 규칙 블록 1개, 기존 내용 보존
+- [ ] 두 번 실행해도 파일 그대로(블록 중복 0개), `--dry-run` 무변경
+- [ ] `GATEWAY_API_TOKEN` 없이 `pc-session-start.sh` 실행 → 안내 후 exit 0
+- [ ] 토큰 설정 후 `pc-session-start.sh` → 대기 일감·협업 멘션·열린 블로커 요약
+- [ ] `pc-heartbeat.sh` 실행 → 대시보드 온라인 표시 (일감 없으면 idle, 있으면 working)
+- [ ] 저장소·생성 파일 어디에도 토큰 값 없음
+
 요구 사항: Python 3.10+ (표준 라이브러리만, 의존성 0).
 
 ## 열면, 오늘 결정할 것만 모여 있어요

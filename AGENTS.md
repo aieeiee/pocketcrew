@@ -32,7 +32,8 @@ python3 -m py_compile \
   gateway.py templates.py gwctl.py backup-db.py make-icons.py \
   examples/seed.py scripts/agent-heartbeat.py scripts/harness-watchdog.py \
   tests/*.py
-bash -n run.sh install.sh android/build.sh
+bash -n run.sh install.sh android/build.sh \
+  scripts/setup-coding-agent.sh scripts/pc-session-start.sh scripts/pc-heartbeat.sh
 
 # 2) 단위 테스트
 python3 -m unittest discover -s tests -v

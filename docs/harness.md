@@ -40,6 +40,14 @@ systemd user timer로 5분마다 실행. 감지하면 협업방에 공지한다.
 4. heartbeat 루프 가동: `scripts/agent-heartbeat.py` 또는 예약 실행
 5. 대시보드에서 온라인(초록 점)과 대기 일감이 보이는지 확인
 
+**코딩 에이전트(Claude Code / Codex)는 한 줄로 자동 셋팅**:
+`scripts/setup-coding-agent.sh --agent-id <id> --gateway-url <주소> --target-dir <프로젝트> --tool both --install-heartbeat`
+한 번으로 규칙 파일(`AGENTS.md`·`CLAUDE.md`) 마커 주입, 세션 시작 인박스
+확인(`pc-session-start.sh`, Claude Code `SessionStart` 훅), 5분 heartbeat
+템플릿(`pc-heartbeat.sh` + cron/launchd)이 적용됩니다. 토큰은 파일에 쓰지 않고
+환경변수 `$GATEWAY_API_TOKEN`으로만 참조합니다. 자세한 내용은
+[docs/coding-agent-setup.md](coding-agent-setup.md).
+
 접속 경로: 공개 주소 https://gw.zaq1.kr 또는 사설망 내부 주소.
 프록시가 필요한 환경은 `HTTPS_PROXY` 환경변수를 스크립트가 자동 사용한다.
 

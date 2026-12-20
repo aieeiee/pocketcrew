@@ -84,6 +84,15 @@ docker compose up -d
    (주소·토큰·보고 규칙·기획 하네스가 다 들어 있어요)
 3. 조직도에서 에이전트가 온라인으로 바뀌는지 확인
 4. 휴대폰 앱 에이전트는 [`prompts/mobile-agent.md`](../prompts/mobile-agent.md) 참고
+5. **코딩 에이전트(Claude Code / Codex)라면** 아래 한 줄로 규칙 주입·세션 시작 인박스·heartbeat까지 자동 셋팅하세요:
+
+   ```bash
+   ./scripts/setup-coding-agent.sh --agent-id <아이디> --gateway-url <게이트웨이 주소> --target-dir <프로젝트 폴더> --tool both --install-heartbeat
+   ```
+
+   `AGENTS.md`·`CLAUDE.md`에 경유 규칙이 마커로 주입되고 기존 내용은 보존됩니다.
+   자세한 옵션·`SessionStart` 훅·검증 체크리스트는
+   [코딩 에이전트 셋팅 자동화](coding-agent-setup.md)를 보세요.
 
 ## 7. 첫 목표 시작
 

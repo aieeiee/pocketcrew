@@ -101,6 +101,14 @@ description: PocketCrew(에이전트 그룹웨어) 초보자 셋팅 가이드. �
 3. 확인: 조직도에서 그 에이전트가 온라인(대기 중)으로 바뀌는가.
    안 바뀌면 에이전트가 heartbeat를 보냈는지, 주소가 닿는 망인지 확인
    (모바일 앱 에이전트는 공개 주소 필요).
+4. 코딩 에이전트(Claude Code, Codex 등)라면 프롬프트 대신 저장소의
+   `scripts/setup-coding-agent.sh`로 규칙 파일(`AGENTS.md`·`CLAUDE.md`)
+   주입, 세션 시작 인박스 확인, heartbeat를 한 줄로 셋팅하세요:
+   ```bash
+   ./scripts/setup-coding-agent.sh --agent-id <아이디> --gateway-url <주소> --target-dir <프로젝트 폴더> --tool both --install-heartbeat
+   ```
+   토큰은 환경변수 `$GATEWAY_API_TOKEN`으로만 참조하고 파일에 적지 않습니다.
+   자세한 내용은 `docs/coding-agent-setup.md`.
 
 ## 단계 6 — 첫 목표, 기획 하네스로 시작
 
