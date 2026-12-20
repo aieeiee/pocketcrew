@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Materialize the PocketCrew PWA/launcher icons from the brand assets.
 
-The icon artwork lives in brand/pocketcrew-icon-*.png (A1 deep indigo
-blue pocket-crew symbol, #3A4FE8 -> #16A2FF). This script only copies
+The icon artwork lives in brand/pocketcrew-icon-*.png (A2 warm amber
+coral pocket-crew symbol, #FF9A2E -> #FF4F6D, ink glyph #0D0F12). This script only copies
 those files to the paths the gateway serves at the web root and to the
 Android res folders, so the generated copies stay out of git.
 """

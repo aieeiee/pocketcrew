@@ -1,4 +1,4 @@
-<!-- 로고: #743 A안 포켓 크루 · 색감안 1 딥 인디고 블루(#3A4FE8 → #16A2FF, 포트 3개) — brand/README.md -->
+<!-- 로고: #743 A안 포켓 크루 · 색감안 2 웜 앰버 코랄(#FF9A2E → #FF4F6D, 잉크 글리프 #0D0F12, 포트 3개) — brand/README.md -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/pocketcrew-lockup-dark-transparent.svg">

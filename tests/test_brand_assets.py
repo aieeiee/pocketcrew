@@ -1,4 +1,4 @@
-"""Brand logo assets (A1 deep indigo blue / 3-port pocket-crew symbol).
+"""Brand logo assets (A2 warm amber coral / 3-port pocket-crew symbol).
 
 Checks the brand/ source files, their public serving by the gateway, and
 the places they are wired into (dashboard header, favicons, manifest, README).
@@ -87,13 +87,13 @@ class BrandAssetsTest(unittest.TestCase):
 
         symbol = (BRAND / "pocketcrew-symbol.svg").read_text(encoding="utf-8")
         self.assertEqual(len(re.findall(r"<circle\b", symbol)), 3)  # exactly 3 ports
-        for color in ("#3A4FE8", "#16A2FF", "#FFFFFF"):
+        for color in ("#FF9A2E", "#FF4F6D", "#0D0F12"):  # A2 gradient + ink glyph
             self.assertIn(color, symbol)
         for name in ("pocketcrew-lockup-light.svg", "pocketcrew-lockup-dark.svg",
                      "pocketcrew-lockup-light-transparent.svg", "pocketcrew-lockup-dark-transparent.svg"):
             text = (BRAND / name).read_text(encoding="utf-8")
-            self.assertIn("#3A4FE8", text)
-            self.assertIn("#16A2FF", text)
+            self.assertIn("#FF9A2E", text)
+            self.assertIn("#FF4F6D", text)
             self.assertEqual(len(re.findall(r"<circle\b", text)), 3)
         # README variants: only the full-canvas background rect is dropped
         for solid, clear in (("pocketcrew-lockup-light.svg", "pocketcrew-lockup-light-transparent.svg"),
@@ -102,6 +102,20 @@ class BrandAssetsTest(unittest.TestCase):
             t = (BRAND / clear).read_text(encoding="utf-8")
             self.assertEqual(len(s) - len(t), 48)
             self.assertNotIn('<rect width="1200" height="480"', t)
+
+    def test_no_previous_palette_remnants(self):
+        # Guard: the previous (blue) brand palette's tokens must not return after the A2 switch.
+        banned = ("#3A" + "4FE8", "#16" + "A2FF", "A1-" + "ind" + "igo" + "-blue",
+                  "deep" + " " + "ind" + "igo", "딥" + " " + "인디" + "고")
+        files = list(BRAND.glob("*.svg")) + [
+            BRAND / "README.md", ROOT / "README.md", ROOT / "dashboard.html",
+            ROOT / "make-icons.py", ROOT / "manifest.webmanifest", ROOT / "sw.js",
+            ROOT / "docs/assets/hero.svg", ROOT / "gateway.py",
+        ]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for token in banned:
+                self.assertNotIn(token, text, f"{path.name}: {token}")
 
     def test_png_sources_match_their_sizes(self):
         for size in ICON_SIZES:
