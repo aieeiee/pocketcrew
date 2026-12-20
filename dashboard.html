@@ -614,6 +614,62 @@ main{width:100%}
   z-index:95;background:#1d3a24;color:#c8f7d4;border:1px solid #2f6b3f;
   border-radius:12px;padding:12px 18px;font-size:15px;max-width:min(92vw,480px);
   box-shadow:0 8px 30px rgba(0,0,0,.45);display:none;text-align:center}
+
+/* ---- 파일함 폴더 UI (#805, 설계 #803) ---- */
+.folderbar{margin:12px 0 2px;padding-top:12px;border-top:1px solid var(--line)}
+.folderbar-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.folderbar-head b{font-size:13px}
+.folderbar-head .sub{font-size:12px;color:var(--muted)}
+.folder-chips{display:flex;flex-wrap:wrap;gap:7px;min-width:0}
+.folder-chip{display:inline-flex;align-items:stretch;min-width:0;max-width:100%;
+  border:1px solid var(--line);border-radius:99px;background:var(--panel2);overflow:hidden}
+.folder-chip.active{border-color:var(--accent);background:#221f3d;box-shadow:0 0 0 1px var(--accent)}
+.folder-chip .folder-pick{display:inline-flex;align-items:center;gap:6px;min-height:40px;min-width:0;
+  background:none;border:0;color:var(--text);font-size:13px;padding:6px 12px;cursor:pointer}
+.folder-chip .folder-pick .fname{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-chip .folder-pick .cnt{flex:0 0 auto;background:#2b3038;border-radius:99px;padding:0 7px;font-size:11px;color:var(--muted)}
+.folder-chip.active .folder-pick .cnt{background:#3a3566;color:#e8eaed}
+.folder-chip .folder-act{flex:0 0 auto;min-height:40px;min-width:34px;border:0;border-left:1px solid var(--line);
+  background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:4px 7px}
+.folder-chip .folder-act:hover{background:#232833;color:var(--text)}
+.folder-chip .folder-act.danger:hover{color:#f28b82}
+.folder-new{display:flex;gap:7px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.folder-new input{flex:1 1 180px;min-width:0;min-height:40px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px}
+.folder-new .btn{flex:0 0 auto;min-height:40px}
+.folder-msg{margin-top:8px;font-size:13px;line-height:1.5}
+.folder-msg.show{padding:8px 11px;border-radius:8px}
+.folder-msg.err{background:#2a1513;border:1px solid #5c2b27;color:#f6b8b0}
+.folder-msg.ok{background:#122016;border:1px solid #1f4029;color:#81c995}
+.file-selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 4px;
+  padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.file-selbar b{font-size:13px}
+.file-selbar select{min-height:40px;background:var(--panel);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:6px 9px;font-size:13px;min-width:0;flex:1 1 130px;max-width:100%}
+.file-selbar .btn{min-height:40px;flex:0 0 auto}
+.file-card .file-card-top{display:flex;align-items:flex-start;gap:10px}
+.file-card .file-check{width:22px;height:22px;flex:0 0 22px;margin:2px 0 0;accent-color:var(--accent);cursor:pointer}
+.file-card .file-card-main{flex:1;min-width:0}
+.file-folder-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:9px}
+.file-folder-row .flabel{font-size:12px;color:var(--muted)}
+.file-folder-row select{min-height:38px;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:5px 8px;font-size:12.5px;max-width:100%;min-width:0;flex:1 1 140px}
+.folder-tag{display:inline-block;border:1px solid #3a3566;background:#221f3d;color:#c9c2ff;
+  border-radius:99px;padding:2px 9px;font-size:11.5px;font-weight:650;max-width:100%;overflow-wrap:anywhere}
+.folder-tag.none{border-color:var(--line);background:var(--panel2);color:var(--muted)}
+.folder-loading{padding:16px 6px;color:var(--muted);font-size:13px}
+.folder-err{padding:12px;border:1px solid #5c2b27;border-radius:10px;background:#2a1513;color:#f6b8b0;font-size:13px;margin-bottom:10px}
+.folder-err .next{color:var(--text);margin-top:4px}
+@media(max-width:760px){
+  .folder-chip{flex:0 1 auto}
+  .folder-chip .folder-pick .fname{max-width:110px}
+  .folder-new input{flex:1 1 100%;font-size:16px}
+  .folder-new .btn{flex:1 1 auto;min-height:44px}
+  .file-selbar select{flex:1 1 100%;font-size:16px}
+  .file-selbar .btn{flex:1 1 auto;min-height:44px}
+  .file-folder-row select{flex:1 1 100%;font-size:16px}
+  .file-card .file-check{width:26px;height:26px;flex-basis:26px}
+}
 </style>
 </head>
 <body>
@@ -732,6 +788,17 @@ main{width:100%}
             <option value="audio">음성</option><option value="etc">기타</option>
           </select></div>
       </div>
+      <div class="folderbar" id="folderbar">
+        <div class="folderbar-head"><b>📁 폴더</b><span class="sub" id="folder-summary"></span></div>
+        <div class="folder-chips" id="folder-chips" role="group" aria-label="폴더 선택"></div>
+        <div class="folder-new">
+          <input id="new-folder-name" maxlength="60" placeholder="새 폴더 이름 (최대 60자)" aria-label="새 폴더 이름"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();createFolder();}">
+          <button type="button" class="btn small" id="new-folder-btn" onclick="createFolder()">＋ 새 폴더</button>
+        </div>
+        <div class="folder-msg" id="folder-msg" role="status" aria-live="polite"></div>
+      </div>
+      <div class="file-selbar hidden" id="file-selbar"></div>
       <div class="sub" id="file-count"></div>
     </div>
     <div id="files"></div>
@@ -3546,6 +3613,11 @@ async function applyTemplate(id){
 
 let fileQuery="",fileKind="";
 let openPreviewId=null,fileListShown=[],filesSig="";
+// #805: file-vault folders UI state (design #803 §4.7)
+let fileFolder="all";            // "all" | "unclassified" | folder id (number)
+let selectedFiles=new Set();     // update_ids ticked for bulk move
+let folderMsg={kind:"",text:""};
+let fileReqSeq=0, folderChipsSig="", fileSelSig="", serverFileIds=null;
 const FILE_ICON={doc:"📄",image:"🖼️",video:"🎬",audio:"🎧",etc:"📦"};
 function fmtSize(n){if(n==null)return "크기 모름";
   if(n<1024)return n+"B";if(n<1048576)return (n/1024).toFixed(1)+"KB";
@@ -3553,34 +3625,373 @@ function fmtSize(n){if(n==null)return "크기 모름";
   return (n/1073741824).toFixed(2)+"GB";}
 function canPreviewFile(f){return ["image","video","audio"].includes(f.kind)
   ||[".md",".txt",".json",".csv",".srt"].includes(f.ext);}
+function folderList(){return Array.isArray(state.folders)?state.folders:[];}
+// Decision cards push minimal {update_id,file_name,kind,ext} objects into
+// state.files (design #803 §4.7-8). Those lack folder fields; recover them
+// from the job updates (GET /jobs carries job_updates.folder_id) and never
+// show them in a folder-filtered view (serverFileIds is the folder's list).
+function fileMetaMap(){
+  const m={};
+  for(const j of (state.jobs||[]))for(const u of (j.updates||[])){
+    if(u&&u.id!=null&&u.file_name)
+      m[u.id]={folder_id:u.folder_id==null?null:u.folder_id,folder_name:u.folder_name||null};
+  }
+  return m;
+}
+function fileFolderOf(f,meta){
+  if(f&&Object.prototype.hasOwnProperty.call(f,"folder_id"))
+    return f.folder_id==null?null:f.folder_id;
+  const m=meta&&meta[f.update_id];
+  return m&&m.folder_id!=null?m.folder_id:null;
+}
+function fileFolderNameOf(f,fid,meta){
+  if(fid==null)return "";
+  if(f.folder_name)return f.folder_name;
+  const fo=folderList().find(x=>x.id===fid);
+  if(fo)return fo.name;
+  const m=meta&&meta[f.update_id];
+  return (m&&m.folder_name)||("폴더 #"+fid);
+}
+function fileFolderQuery(){
+  if(fileFolder==="unclassified")return "?folder_id=unclassified";
+  if(fileFolder!=="all")return "?folder_id="+encodeURIComponent(String(fileFolder));
+  return "";
+}
+function folderErrorMessage(e,fallback){
+  const raw=String((e&&e.message)||"");
+  const st=e&&e.status;
+  if(st===409||/folder name already exists/i.test(raw)){
+    const ex=e&&e.data?e.data.existing_id:null;
+    const exf=ex!=null?folderList().find(f=>f.id===ex):null;
+    return "같은 이름의 폴더가 이미 있어요"+(exf?` ('${exf.name}')`:"")+". 다른 이름을 써 주세요.";
+  }
+  if(st===403||/not allowed to modify this folder/i.test(raw))
+    return "만든 사람·관리자만 이 폴더를 바꿀 수 있어요.";
+  if(/no write permission/i.test(raw))return "이 파일에 대한 쓰기 권한이 없어요.";
+  if(st===404||/folder not found/i.test(raw))
+    return "폴더를 찾지 못했어요. 이미 삭제됐을 수 있어요.";
+  if(/name is required/i.test(raw))return "폴더 이름을 입력해 주세요.";
+  if(/name too long/i.test(raw))return "폴더 이름은 60자까지 쓸 수 있어요.";
+  if(/invalid characters/i.test(raw))return "폴더 이름에 /, \\, ., .. 나 제어문자는 쓸 수 없어요.";
+  if(st===401||/unauthorized/i.test(raw))return "로그인이 만료됐어요. 다시 로그인해 주세요.";
+  if(st>=500)return "서버 쪽에서 문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
+  if(/failed to fetch|network|load failed/i.test(raw))return "서버에 연결하지 못했어요. 연결을 확인해 주세요.";
+  if(st===400&&/[가-힣]/.test(raw))return raw;
+  return fallback||("작업을 마치지 못했어요"+(raw?` (${raw})`:""));
+}
+function setFolderMsg(kind,text){folderMsg={kind:kind||"",text:text||""};renderFolderMsg();}
+function renderFolderMsg(){
+  const el=document.getElementById("folder-msg");if(!el)return;
+  el.className="folder-msg"+(folderMsg.text?" show "+folderMsg.kind:"");
+  el.textContent=folderMsg.text||"";
+}
+function renderFolderBar(){
+  const chips=document.getElementById("folder-chips");if(!chips)return;
+  const folders=folderList();
+  const un=state.unclassified&&typeof state.unclassified.file_count==="number"?state.unclassified.file_count:null;
+  const total=state.folders?folders.reduce((s,f)=>s+(f.file_count||0),0)+(un||0)
+    :((state.files||[]).length);
+  const sig=folders.map(f=>f.id+":"+f.name+":"+(f.file_count||0)).join(",")+"|"+un+"|"+
+    String(fileFolder)+"|"+total+"|"+(state.foldersError?"err":"ok")+"|"+(state.folders?"1":"0");
+  if(sig!==folderChipsSig||!chips.innerHTML){
+    folderChipsSig=sig;
+    const allOn=fileFolder==="all", unOn=fileFolder==="unclassified";
+    let html=`<div class="folder-chip${allOn?" active":""}">
+      <button type="button" class="folder-pick" data-folder="all" aria-pressed="${allOn?"true":"false"}"
+        onclick="selectFileFolder('all')">🗂️ <span class="fname">전체</span> <span class="cnt">${total}</span></button></div>`
+      +`<div class="folder-chip${unOn?" active":""}">
+      <button type="button" class="folder-pick" data-folder="unclassified" aria-pressed="${unOn?"true":"false"}"
+        onclick="selectFileFolder('unclassified')">📥 <span class="fname">미분류</span> <span class="cnt">${un==null?"–":un}</span></button></div>`;
+    for(const f of folders){
+      const on=String(fileFolder)===String(f.id);
+      const nm=esc(f.name);
+      html+=`<div class="folder-chip${on?" active":""}" data-folder-id="${f.id}">
+        <button type="button" class="folder-pick" data-folder="${f.id}" aria-pressed="${on?"true":"false"}"
+          onclick="selectFileFolder(${f.id})" title="${nm}">📁 <span class="fname">${nm}</span> <span class="cnt">${f.file_count||0}</span></button>
+        <button type="button" class="folder-act" title="이름 바꾸기" aria-label="${nm} 이름 바꾸기" onclick="renameFolder(${f.id})">✏️</button>
+        <button type="button" class="folder-act danger" title="폴더 삭제" aria-label="${nm} 삭제" onclick="deleteFolder(${f.id})">🗑️</button>
+      </div>`;
+    }
+    chips.innerHTML=html;
+  }
+  const sum=document.getElementById("folder-summary");
+  if(sum){
+    if(state.foldersError)
+      sum.innerHTML=`<span style="color:#f6b8b0">폴더 목록을 불러오지 못했어요</span> <button class="btn ghost small" onclick="reloadFileView()">다시 시도</button>`;
+    else if(!state.folders)sum.textContent="불러오는 중…";
+    else sum.textContent=`폴더 ${folders.length}개 · 파일 ${total}개`;
+  }
+  renderFolderMsg();
+  renderFileSelBar();
+}
+function renderFileSelBar(){
+  const bar=document.getElementById("file-selbar");if(!bar)return;
+  if(!state.filesLoading&&!state.filesError&&Array.isArray(state.files)){
+    const ids=new Set(state.files.map(f=>f.update_id));
+    for(const id of [...selectedFiles])if(!ids.has(id))selectedFiles.delete(id);
+  }
+  if(!selectedFiles.size){fileSelSig="";bar.classList.add("hidden");bar.innerHTML="";return;}
+  const folders=folderList();
+  const sig=[...selectedFiles].sort((a,b)=>a-b).join(",")+"|"+
+    folders.map(f=>f.id+":"+f.name).join(",")+"|"+String(fileFolder);
+  if(sig===fileSelSig&&bar.innerHTML)return;
+  fileSelSig=sig;
+  let defVal="unclassified";
+  if(typeof fileFolder!=="number"&&folders.length)defVal=String(folders[0].id);
+  let opts="";
+  for(const f of folders)opts+=`<option value="${f.id}"${defVal===String(f.id)?" selected":""}>📁 ${esc(f.name)}</option>`;
+  opts+=`<option value="unclassified"${defVal==="unclassified"?" selected":""}>📥 미분류로</option>`;
+  bar.innerHTML=`<b>${selectedFiles.size}개 선택</b>
+    <select id="bulk-folder-target" aria-label="일괄 이동할 폴더">${opts}</select>
+    <button type="button" class="btn small" id="bulk-move-btn" onclick="moveSelectedFiles()">이동</button>
+    <button type="button" class="btn ghost small" onclick="clearFileSelection()">선택 해제</button>`;
+  bar.classList.remove("hidden");
+}
+async function _loadFilesForFolder(){
+  const seq=++fileReqSeq;
+  try{return {ok:true,seq,data:await api("/files"+fileFolderQuery())};}
+  catch(e){
+    if(e&&e.status===404&&typeof fileFolder==="number"){
+      // The selected folder was deleted elsewhere: fall back to all files.
+      fileFolder="all";
+      try{return {ok:true,seq,data:await api("/files")};}
+      catch(e2){return {ok:false,seq,error:e2};}
+    }
+    return {ok:false,seq,error:e};
+  }
+}
+async function refreshFolders(){
+  try{
+    const fd=await api("/folders");
+    state.folders=fd.folders||[];state.unclassified=fd.unclassified||null;state.foldersError=null;
+    const cf=document.getElementById("count-files");
+    if(cf)cf.textContent=(fd.folders||[]).reduce((s,f)=>s+(f.file_count||0),0)
+      +((fd.unclassified&&fd.unclassified.file_count)||0);
+  }catch(e){state.foldersError=e;}
+  renderFolderBar();
+}
+async function refreshFileList(){
+  const r=await _loadFilesForFolder();
+  if(r.seq!==fileReqSeq)return;
+  state.filesLoading=false;
+  if(r.ok){state.files=r.data.files||[];
+    state.filesTotal=typeof r.data.total==="number"?r.data.total:null;state.filesError=null;
+    serverFileIds=new Set(state.files.map(f=>f.update_id));}
+  else{state.files=[];state.filesTotal=null;state.filesError=r.error;serverFileIds=new Set();}
+  filesSig="";renderFiles();
+}
+async function reloadFileView(){
+  await Promise.all([refreshFolders(),refreshFileList()]);
+  renderFolderBar();
+}
+async function selectFileFolder(key){
+  const next=(key==="all"||key==="unclassified")?key:
+    (/^\d+$/.test(String(key))?parseInt(key,10):"all");
+  if(next===fileFolder){state.filesLoading=false;renderFiles();return;}
+  fileFolder=next;selectedFiles.clear();fileSelSig="";
+  setFolderMsg("","");
+  state.files=[];state.filesTotal=null;state.filesError=null;state.filesLoading=true;
+  filesSig="";renderFolderBar();renderFiles();
+  await refreshFileList();
+  renderFolderBar();
+}
+async function createFolder(){
+  const inp=document.getElementById("new-folder-name");
+  const name=(inp&&inp.value?inp.value:"").trim();
+  if(!name){setFolderMsg("err","폴더 이름을 입력해 주세요.");if(inp)inp.focus();return;}
+  if(name.length>60){setFolderMsg("err","폴더 이름은 60자까지 쓸 수 있어요.");if(inp)inp.focus();return;}
+  const btn=document.getElementById("new-folder-btn");
+  if(btn)btn.disabled=true;
+  try{
+    const r=await api("/folders","POST",{name});
+    if(inp)inp.value="";
+    setFolderMsg("ok",`'${r.folder.name}' 폴더를 만들었어요.`);
+    await refreshFolders();
+    filesSig="";renderFiles();  // per-card "폴더로 이동" selects include the new folder
+  }catch(e){setFolderMsg("err",folderErrorMessage(e,"폴더를 만들지 못했어요."));}
+  finally{if(btn)btn.disabled=false;}
+}
+async function renameFolder(id){
+  const f=folderList().find(x=>x.id===id);if(!f)return;
+  const next=prompt("폴더 이름 바꾸기 (최대 60자)",f.name);
+  if(next===null)return;
+  const name=next.trim();
+  if(!name){setFolderMsg("err","폴더 이름을 입력해 주세요.");return;}
+  if(name===f.name)return;
+  if(name.length>60){setFolderMsg("err","폴더 이름은 60자까지 쓸 수 있어요.");return;}
+  try{
+    const r=await api("/folders/"+id,"PATCH",{name});
+    setFolderMsg("ok",`폴더 이름을 '${r.folder.name}'(으)로 바꿨어요.`);
+    await reloadFileView();
+  }catch(e){setFolderMsg("err",folderErrorMessage(e,"폴더 이름을 바꾸지 못했어요."));}
+}
+async function deleteFolder(id){
+  const f=folderList().find(x=>x.id===id);if(!f)return;
+  const n=f.file_count||0;
+  const ok=confirm(`'${f.name}' 폴더를 삭제할까요?\n\n폴더만 삭제되고 안에 있던 파일 ${n}개는 미분류로 옮겨져요. 파일은 지워지지 않고 다운로드 링크도 그대로예요.`);
+  if(!ok)return;
+  try{
+    const r=await api("/folders/"+id,"DELETE");
+    if(typeof fileFolder==="number"&&fileFolder===id)fileFolder="all";
+    selectedFiles.clear();fileSelSig="";
+    setFolderMsg("ok",`'${f.name}' 폴더를 삭제했어요.`+
+      (r.unclassified_files?` 안에 있던 파일 ${r.unclassified_files}개는 미분류로 남았어요.`:''));
+    await reloadFileView();
+  }catch(e){setFolderMsg("err",folderErrorMessage(e,"폴더를 삭제하지 못했어요."));}
+}
+function toggleFileSelect(uid,checked){
+  if(checked){
+    if(selectedFiles.size>=200&&!selectedFiles.has(uid)){
+      const box=document.getElementById("file-check-"+uid);if(box)box.checked=false;
+      setFolderMsg("err","한 번에 200개까지 옮길 수 있어요. 선택을 줄여 주세요.");return;
+    }
+    selectedFiles.add(uid);
+  }else selectedFiles.delete(uid);
+  renderFileSelBar();
+}
+function clearFileSelection(){
+  selectedFiles.clear();fileSelSig="";
+  const box=document.getElementById("files");
+  if(box)box.querySelectorAll(".file-check").forEach(c=>{c.checked=false;});
+  renderFileSelBar();
+}
+function folderMoveOptions(currentId,currentName){
+  const folders=folderList();
+  const has=currentId!=null&&folders.some(f=>f.id===currentId);
+  let o=`<option value=""${currentId==null?" selected":""}>📥 미분류</option>`;
+  for(const f of folders)o+=`<option value="${f.id}"${currentId===f.id?" selected":""}>📁 ${esc(f.name)}</option>`;
+  if(currentId!=null&&!has)o+=`<option value="${currentId}" selected>📁 ${esc(currentName||("폴더 #"+currentId))}</option>`;
+  return o;
+}
+async function moveFileToFolder(uid,val){
+  const f=(state.files||[]).find(x=>x.update_id===uid)||{};
+  const cur=f.folder_id==null?null:f.folder_id;
+  const target=val===""?null:(/^\d+$/.test(String(val))?parseInt(val,10):null);
+  if(cur===target)return;
+  const sel=document.getElementById("file-mv-"+uid);if(sel)sel.disabled=true;
+  try{
+    const r=await api("/files/"+uid+"/folder","PATCH",{folder_id:target});
+    const label=target==null?"미분류":`'${r.folder_name||""}' 폴더`;
+    setFolderMsg("ok",`${f.file_name||"파일"}을(를) ${label}로 옮겼어요.`);
+    toast(`${f.file_name||"파일"} → ${label}`);
+    selectedFiles.delete(uid);fileSelSig="";
+    await reloadFileView();
+  }catch(e){
+    if(sel){sel.disabled=false;sel.value=cur==null?"":String(cur);}
+    setFolderMsg("err",folderErrorMessage(e,"파일을 옮기지 못했어요."));
+  }
+}
+async function moveSelectedFiles(){
+  const ids=[...selectedFiles];
+  if(!ids.length)return;
+  if(ids.length>200){setFolderMsg("err","한 번에 200개까지 옮길 수 있어요. 선택을 줄여 주세요.");return;}
+  const sel=document.getElementById("bulk-folder-target");
+  const val=sel?sel.value:"unclassified";
+  const target=val==="unclassified"?null:parseInt(val,10);
+  const btn=document.getElementById("bulk-move-btn");if(btn)btn.disabled=true;
+  if(target!==null){
+    try{
+      const r=await api("/folders/"+target+"/files","POST",{update_ids:ids});
+      setFolderMsg("ok",`${r.count}개 파일을 '${r.folder_name}' 폴더로 옮겼어요.`);
+      toast(`${r.count}개 파일 → ${r.folder_name}`);
+      selectedFiles.clear();fileSelSig="";
+      await reloadFileView();
+      return;
+    }catch(e){
+      if(btn)btn.disabled=false;
+      setFolderMsg("err",folderErrorMessage(e,"선택한 파일을 옮기지 못했어요."));
+      return;
+    }
+  }
+  // v1 has no bulk endpoint for unclassified: PATCH one by one, report partials.
+  let ok=0;const failed=[];
+  for(const uid of ids){
+    try{await api("/files/"+uid+"/folder","PATCH",{folder_id:null});ok++;selectedFiles.delete(uid);}
+    catch(e){failed.push(e);}
+  }
+  if(!failed.length)setFolderMsg("ok",`${ok}개 파일을 미분류로 옮겼어요.`);
+  else if(ok)setFolderMsg("err",`${ok}개는 미분류로 옮겼지만 ${failed.length}개는 옮기지 못했어요. `+folderErrorMessage(failed[0],""));
+  else setFolderMsg("err",folderErrorMessage(failed[0],"선택한 파일을 옮기지 못했어요."));
+  fileSelSig="";
+  if(btn)btn.disabled=false;
+  await reloadFileView();
+}
 function renderFiles(){
   const box=document.getElementById("files");if(!box)return;
+  renderFolderBar();
+  const countEl=document.getElementById("file-count");
+  if(state.filesLoading&&!(state.files||[]).length){
+    if(countEl)countEl.textContent="불러오는 중…";
+    filesSig="";fileListShown=[];
+    box.innerHTML='<div class="folder-loading" role="status">파일을 불러오는 중…</div>';
+    return;
+  }
+  if(state.filesError){
+    const e=state.filesError;
+    if(countEl)countEl.textContent="파일 목록을 불러오지 못했어요";
+    const esig="err|"+fileFolder+"|"+((e&&e.status)||"")+"|"+String((e&&e.message)||"");
+    if(esig===filesSig&&box.innerHTML)return;
+    filesSig=esig;fileListShown=[];
+    box.innerHTML=`<div class="folder-err" role="alert"><b>파일 목록을 불러오지 못했어요</b>
+      <div>${esc(String((e&&e.message)||"알 수 없는 오류"))}</div>
+      <div class="next">잠시 후 다시 시도하거나 다른 폴더를 골라 보세요.</div></div>
+      <div class="actions"><button class="btn small" onclick="reloadFileView()">다시 시도</button>
+      ${fileFolder!=="all"?'<button class="btn ghost small" onclick="selectFileFolder(\'all\')">전체 파일 보기</button>':""}</div>`;
+    return;
+  }
   let list=(state.files||[]).slice();
+  const meta=fileMetaMap();
+  if(fileFolder!=="all"&&serverFileIds)list=list.filter(f=>serverFileIds.has(f.update_id));
   const q=fileQuery.trim().toLowerCase();
   if(fileKind)list=list.filter(f=>f.kind===fileKind);
   if(q)list=list.filter(f=>((f.file_name||"")+" "+(f.job_title||"")+" "+
     (f.agent||"")+" "+agentName(f.agent)).toLowerCase().includes(q));
-  document.getElementById("file-count").textContent=
-    `파일 ${list.length}개 · 최신순`;
+  const resolved=list.map(f=>{const fid=fileFolderOf(f,meta);
+    return {f,fid,fname:fileFolderNameOf(f,fid,meta)};});
+  const fobj=typeof fileFolder==="number"?folderList().find(x=>x.id===fileFolder):null;
+  const place=fileFolder==="all"?"전체":fileFolder==="unclassified"?"미분류":
+    (fobj?`폴더 '${fobj.name}'`:"폴더");
+  const total=state.filesTotal;
+  if(countEl)countEl.textContent=`${place} · 파일 ${list.length}개`+
+    (typeof total==="number"&&total>list.length?` / 전체 ${total}개 중 최신 ${list.length}개`:"")+" · 최신순";
   fileListShown=list.filter(canPreviewFile).map(f=>f.update_id);
   // Skip rebuild when nothing changed: the 5s refresh must not wipe an
-  // open preview or restart a playing video.
-  const sig=list.map(f=>f.update_id+":"+(f.size||0)).join(",")+"|"+q+"|"+fileKind;
+  // open preview, a playing video, or the current folder selection.
+  const sig=resolved.map(r=>r.f.update_id+":"+(r.f.size||0)+":"+r.fid+":"+r.fname).join(",")
+    +"|"+folderList().map(f=>f.id+":"+f.name).join(",")
+    +"|"+q+"|"+fileKind+"|"+fileFolder;
   if(sig===filesSig&&box.innerHTML)return;
   filesSig=sig;
-  box.innerHTML=list.length?list.map(f=>`<div class="inbox-item" id="file-card-${f.update_id}">
-    <div class="ttl">${FILE_ICON[f.kind]||"📦"} ${esc(f.file_name||"")}</div>
-    <div class="sub">${fmtSize(f.size)} · ${agentIcon(f.agent)} ${esc(agentName(f.agent))}
-      · ${esc((f.created_at||"").slice(0,16).replace("T"," "))}</div>
-    ${f.job_id?`<div class="sub">일감 <a href="#" onclick="openJob(${f.job_id});return false">#${f.job_id} ${esc(f.job_title||"")}</a></div>`:""}
-    <div class="actions">
-      ${canPreviewFile(f)
-        ?`<button class="btn ghost small" id="pv-btn-${f.update_id}" onclick="togglePreview(${f.update_id})">👁️ 미리보기</button>`:""}
-      <button class="btn small" onclick="downloadFile(${f.update_id},'${esc(f.file_name||"file")}')">⬇️ 다운로드</button>
-    </div></div>`).join("")
+  box.innerHTML=list.length?resolved.map(({f,fid,fname})=>{
+    return `<div class="inbox-item file-card" id="file-card-${f.update_id}">
+    <div class="file-card-top">
+      <input type="checkbox" class="file-check" id="file-check-${f.update_id}" aria-label="${esc(f.file_name||"")} 선택"
+        ${selectedFiles.has(f.update_id)?"checked":""} onchange="toggleFileSelect(${f.update_id},this.checked)">
+      <div class="file-card-main">
+        <div class="ttl">${FILE_ICON[f.kind]||"📦"} ${esc(f.file_name||"")}</div>
+        <div class="sub">${fmtSize(f.size)} · ${agentIcon(f.agent)} ${esc(agentName(f.agent))}
+          · ${esc((f.created_at||"").slice(0,16).replace("T"," "))}</div>
+        ${f.job_id?`<div class="sub">일감 <a href="#" onclick="openJob(${f.job_id});return false">#${f.job_id} ${esc(f.job_title||"")}</a></div>`:""}
+        <div class="file-folder-row">
+          <span class="folder-tag${fid==null?" none":""}">${fid==null?"📥 미분류":"📁 "+esc(fname)}</span>
+          <label class="flabel" for="file-mv-${f.update_id}">폴더로 이동</label>
+          <select id="file-mv-${f.update_id}" aria-label="${esc(f.file_name||"")} 폴더로 이동"
+            onchange="moveFileToFolder(${f.update_id},this.value)">${folderMoveOptions(fid,fname)}</select>
+        </div>
+        <div class="actions">
+          ${canPreviewFile(f)
+            ?`<button class="btn ghost small" id="pv-btn-${f.update_id}" onclick="togglePreview(${f.update_id})">👁️ 미리보기</button>`:""}
+          <button class="btn small" onclick="downloadFile(${f.update_id},'${esc(f.file_name||"file")}')">⬇️ 다운로드</button>
+        </div>
+      </div>
+    </div></div>`;}).join("")
     :((fileQuery.trim()||fileKind)
       ?emptyCta("조건에 맞는 파일이 없어요.","검색·필터 초기화","clearFileFilters()")
-      :emptyCta("파일이 없어요. 에이전트가 아웃풋 블록으로 파일을 올리면 여기 모여요.","첫 일감 맡기기","goNewJob('task')"));
+      :fileFolder==="all"
+        ?emptyCta("파일이 없어요. 에이전트가 아웃풋 블록으로 파일을 올리면 여기 모여요.","첫 일감 맡기기","goNewJob('task')")
+        :fileFolder==="unclassified"
+          ?emptyCta("미분류 파일이 없어요. 모든 파일이 폴더에 정리돼 있어요.","전체 파일 보기","selectFileFolder('all')")
+          :emptyCta("이 폴더는 비어 있어요. 파일 카드의 '폴더로 이동'으로 파일을 담아 보세요.","전체 파일 보기","selectFileFolder('all')"));
 }
 async function previewInner(f){
   const uid=f.update_id;
@@ -3928,16 +4339,32 @@ async function _refreshInner(){
       fetch("/session",{method:"POST",body:"{}",
         headers:token?{Authorization:"Bearer "+token,"Content-Type":"application/json"}:{"Content-Type":"application/json"}}).catch(()=>{});
     }
-    const [a,j,att,m,ins,pp,fl]=await Promise.all([api("/agents"),api("/jobs?limit=1000"),
+    const filesReq=_loadFilesForFolder();
+    const foldersReq=api("/folders").then(d=>({ok:true,data:d}))
+      .catch(e=>({ok:false,error:e}));
+    const [a,j,att,m,ins,pp,flR,fdR]=await Promise.all([api("/agents"),api("/jobs?limit=1000"),
       api("/jobs?attention=1").catch(()=>({jobs:[]})),
       api("/collab/messages?limit=50"),api("/insights").catch(()=>null),
       myId==="owner"?api("/pair/pending").catch(()=>null):Promise.resolve(null),
-      api("/files").catch(()=>null)]);
+      filesReq,foldersReq]);
+    const fd=fdR.ok?fdR.data:null;
+    const freshFiles=!!(flR&&flR.seq===fileReqSeq);
+    const fl=freshFiles&&flR.ok?flR.data:null;
     state={agents:a.agents,jobs:j.jobs,attentionJobs:att.jobs||[],
       messages:m.messages,insights:ins,
-      files:fl?fl.files:[]};
+      files:freshFiles?(fl?fl.files:[]):(state.files||[]),
+      filesTotal:freshFiles?(fl&&typeof fl.total==="number"?fl.total:null):(state.filesTotal??null),
+      filesError:freshFiles?(fl?null:(flR.error||new Error("files"))):(state.filesError||null),
+      filesLoading:false,
+      folders:fd?(fd.folders||[]):null,
+      unclassified:fd?(fd.unclassified||null):null,
+      foldersError:fd?null:(fdR.error||new Error("folders"))};
     const cf=document.getElementById("count-files");
-    if(cf)cf.textContent=state.files.length;
+    if(cf)cf.textContent=fd
+      ?(fd.folders||[]).reduce((s,f)=>s+(f.file_count||0),0)
+        +((fd.unclassified&&fd.unclassified.file_count)||0)
+      :(fl&&typeof fl.total==="number"?fl.total:(state.files||[]).length);
+    if(freshFiles)serverFileIds=new Set((fl?fl.files:[]).map(f=>f.update_id));
     pendingPairs=pp?pp.pending:[];
     renderAuth();
     render();
