@@ -3239,7 +3239,8 @@ function gsMark(text,q){
 }
 function gsItemHtml(r,idx,q){
   const when=String(r.created_at||"").slice(0,16).replace("T"," ");
-  const label=r.type==="block"?(GS_BLOCK_LABEL[r.block_type]||r.block_type||"기록")+" · ":"";
+  const msgKind={decision:"🧭 결정",todo:"✅ 할 일",blocker:"⛔ 막힘"}[r.message_kind]||"";
+  const label=r.type==="block"?(GS_BLOCK_LABEL[r.block_type]||r.block_type||"기록")+" · ":(r.type==="message"&&msgKind?msgKind+" · ":"");
   const title=r.type==="job"?("#"+r.id+" "+r.title)
     :(r.type==="file"?(r.file_name||r.title):r.title);
   const ctx=r.job_id&&r.type!=="job"
@@ -3298,6 +3299,7 @@ function gsSetActive(i){
 function gsOpen(i){
   const r=gsResults[i];if(!r)return;
   hideGlobalSearch();
+  if(r.type==="message"&&r.room_id&&typeof window.chatJump==="function"){window.chatJump(r.room_id,r.id,r.job_id||0);return;}
   if(r.job_id)openJob(r.job_id);
   else if(r.type==="message")switchView("activity");
 }
@@ -4385,8 +4387,49 @@ if("serviceWorker" in navigator){let swReloaded=false;
 .chat-pb-row{display:flex;gap:6px;flex-wrap:wrap}
 .chat-pb-actions{margin-top:6px;display:flex;justify-content:flex-end;gap:6px}
 .chat-pills{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+/* #896: message search + room digest card */
+.chat-search{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.chat-search-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chat-search input,.chat-search select{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px;max-width:100%}
+.chat-search #chat-q{flex:1 1 220px;min-width:0}
+.chat-search #chat-job-filter{width:76px}
+.chat-search-results{border-top:1px solid var(--line);padding-top:6px;max-height:42vh;overflow:auto}
+.chat-search-results.hidden{display:none}
+.chat-sr-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;padding:2px 0 6px}
+.chat-sr-item{padding:7px 8px;border:1px solid transparent;border-radius:8px;cursor:pointer}
+.chat-sr-item:hover,.chat-sr-item:focus{background:var(--panel2);border-color:var(--line);outline:none}
+.chat-sr-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px}
+.chat-sr-text{font-size:13px;line-height:1.45;margin-top:2px;word-break:break-word}
+.chat-sr-text mark{background:rgba(255,209,102,.35);color:inherit;border-radius:3px;padding:0 2px}
+.chat-sr-empty{padding:10px 4px;font-size:13px;color:var(--muted)}
+.chat-sr-empty p{margin:6px 0}
+.chat-sr-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chat-sr-more{display:flex;justify-content:center;padding:6px 0}
+.chat-kind-decision{color:var(--green);border-color:var(--green)}
+.chat-kind-todo{color:var(--blue);border-color:var(--blue)}
+.chat-kind-blocker{color:var(--red);border-color:var(--red)}
+.chat-digest{background:var(--panel2);border:1px solid var(--line);border-radius:10px;margin:8px 14px 0;flex-shrink:0}
+.chat-digest>summary{cursor:pointer;padding:8px 10px;font-size:13px;font-weight:700;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chat-digest>summary::-webkit-details-marker{display:none}
+.chat-digest>summary::before{content:"▸";font-size:11px;color:var(--muted)}
+.chat-digest[open]>summary::before{content:"▾"}
+.chat-digest-body{padding:0 10px 8px;max-height:34vh;overflow:auto;border-top:1px solid var(--line)}
+.chat-digest-sec{margin-top:8px}
+.chat-digest-sec h5{margin:0 0 4px;font-size:12px;display:flex;gap:6px;align-items:center}
+.chat-digest-item{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:12.5px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.chat-digest-item:last-child{border-bottom:none}
+.chat-digest-item .dg-text{flex:1 1 200px;min-width:0;word-break:break-word}
+.chat-jump{margin-left:auto;flex-shrink:0}
+.chat-msg.chat-flash{animation:chatFlash 1.8s ease-out}
+@keyframes chatFlash{0%{background:rgba(255,209,102,.42)}100%{background:transparent}}
 @media(max-width:760px){
   .chat-cols{grid-template-columns:1fr}
+  .chat-search #chat-q{flex:1 1 100%}
+  .chat-search select,.chat-search input[type=date]{flex:1 1 40%}
+  .chat-search .chat-search-row>label.sub{flex:1 1 100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .chat-search-results{max-height:52vh}
+  .chat-digest{margin:8px 10px 0}
+  .chat-digest-body{max-height:30vh}
   .chat-side{max-height:none;overflow:visible}
   #chat-room-list{max-height:26vh;overflow:auto}
   .chat-jobpick{margin-top:0;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px}
@@ -4401,8 +4444,11 @@ if("serviceWorker" in navigator){let swReloaded=false;
 /* Agent chat rooms (#568): 전체방 · TF방 · 일감방. Inlined into dashboard.html by apply_chat_patch.py.
    Uses the page's own api(), esc(), toast(), state.agents, myId, switchView(), openJob(). No external resource. */
 (function () {
-  const chat = { rooms: [], id: null, msgs: [], since: 0, busy: false, seq: 0, sel: null, err: null };
+  const chat = { rooms: [], id: null, msgs: [], since: 0, busy: false, seq: 0, sel: null, err: null,
+    digest: null, digestOpen: false, digestErr: null, digestTimer: null };
   const KIND = { all: "전체", tf: "TF", job: "일감방" };
+  const KIND_ICON = { decision: "🧭", todo: "✅", blocker: "⛔" };
+  const sr = { busy: false, items: [], total: 0, offset: 0, limit: 30 };
   const TYPES = [["progress", "📈 진행"], ["blocker", "⛔ 블로커"], ["decision", "🧭 결정 요청"], ["opinion", "💡 의견"], ["output", "📦 산출물"], ["answer", "💬 답변"]];
   let root = null;
 
@@ -4424,6 +4470,22 @@ if("serviceWorker" in navigator){let swReloaded=false;
     const el = document.createElement("div");
     el.id = "chat-app";
     el.innerHTML =
+      '<div class="chat-search" id="chat-search">' +
+        '<div class="chat-search-row">' +
+          '<input id="chat-q" type="search" placeholder="메시지 검색 — 키워드 또는 #일감번호" aria-label="메시지 검색어">' +
+          '<select id="chat-from" aria-label="보낸 사람"><option value="">보낸 사람 전체</option></select>' +
+          '<select id="chat-kind" aria-label="메시지 유형"><option value="all">유형 전체</option><option value="decision">🧭 결정</option><option value="todo">✅ 할 일</option><option value="blocker">⛔ 막힘</option></select>' +
+          '<select id="chat-room-filter" aria-label="방"><option value="">방 전체</option></select>' +
+          '<input id="chat-job-filter" inputmode="numeric" placeholder="일감 #" aria-label="일감 번호">' +
+        '</div>' +
+        '<div class="chat-search-row">' +
+          '<label class="sub">기간 <input id="chat-since" type="date" aria-label="시작일"> ~ <input id="chat-until" type="date" aria-label="종료일"></label>' +
+          '<button class="btn small" id="chat-search-go" onclick="chatSearch(0)">검색</button>' +
+          '<button class="btn ghost small" onclick="chatSearchClear()">초기화</button>' +
+          '<span class="sub" id="chat-search-sub" role="status"></span>' +
+        '</div>' +
+        '<div class="chat-search-results hidden" id="chat-search-results" role="region" aria-label="메시지 검색 결과"></div>' +
+      '</div>' +
       '<div class="chat-cols">' +
         '<aside class="chat-side"><div class="chat-side-head"><b>채팅방</b><span class="sub" id="chat-side-sub"></span></div>' +
           '<div id="chat-room-list"></div>' +
@@ -4434,6 +4496,9 @@ if("serviceWorker" in navigator){let swReloaded=false;
         '<section class="chat-main" id="chat-main"><div class="chat-empty" id="chat-empty">왼쪽에서 방을 고르세요. @아이디 또는 @이름으로 멘션하면 상대 에이전트가 깨어납니다.</div></section>' +
       '</div>';
     root.appendChild(el);
+    const qi = document.getElementById("chat-q");
+    if (qi) qi.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); chatSearch(0); } });
+    fillChatFilters();
     new MutationObserver(() => { if (visible()) onEnter(); else onLeave(); }).observe(document.getElementById("view-chat"), { attributes: true, attributeFilter: ["class"] });
     document.addEventListener("visibilitychange", () => { if (!document.hidden) badgeTick(); });
     setInterval(badgeTick, 10000);
@@ -4480,23 +4545,45 @@ if("serviceWorker" in navigator){let swReloaded=false;
       pick.innerHTML = '<option value="">내 일감 선택…</option>' + jobs.slice(-30).reverse().map((j) => `<option value="${j.id}">#${j.id} ${esc((j.title || "").slice(0, 34))}</option>`).join("");
       if (cur) pick.value = cur;
     }
+    fillChatFilters();
   }
 
-  async function select(id) {
+  function fillChatFilters() {
+    const fromSel = document.getElementById("chat-from");
+    if (fromSel) {
+      const cur = fromSel.value;
+      fromSel.innerHTML = '<option value="">보낸 사람 전체</option>' + agentList().map((a) => `<option value="${esc(a.id)}">${esc(a.name || a.id)}</option>`).join("");
+      fromSel.value = cur;
+    }
+    const roomSel = document.getElementById("chat-room-filter");
+    if (roomSel) {
+      const cur = roomSel.value;
+      roomSel.innerHTML = '<option value="">방 전체</option>' + chat.rooms.map((r) => `<option value="${r.id}">${esc((KIND[r.kind] || r.kind) + " · " + (r.title || ""))}</option>`).join("");
+      roomSel.value = cur;
+    }
+  }
+
+  async function select(id, around) {
     chat.id = id; chat.msgs = []; chat.since = 0; chat.marked = -1; chat.err = null; chat.sel = null;
+    chat.digest = null; chat.digestOpen = false; chat.digestErr = null;
+    clearTimeout(chat.digestTimer);
     renderRooms();
     const main = document.getElementById("chat-main");
     if (!id) { main.innerHTML = '<div class="chat-empty">왼쪽에서 방을 고르세요.</div>'; return; }
     main.innerHTML = '<div class="chat-loading">불러오는 중…</div>';
     const room = roomOf(id);
     try {
-      const r = await api(`/rooms/${id}/messages?limit=50`);
+      const r = around
+        ? await api(`/rooms/${id}/messages?around=${around}&limit=50`)
+        : await api(`/rooms/${id}/messages?limit=50`);
       if (chat.id !== id) return;
       chat.msgs = r.messages || [];
       chat.since = chat.msgs.length ? chat.msgs[chat.msgs.length - 1].id : 0;
       renderMain(room);
       markRead();
+      if (around) flashMsg(around);
       poll();
+      loadDigest(id);
     } catch (e) {
       main.innerHTML = `<div class="chat-empty">${esc(e.message || "방을 열지 못했어요")}</div>`;
     }
@@ -4522,6 +4609,7 @@ if("serviceWorker" in navigator){let swReloaded=false;
         chat.since = chat.msgs[chat.msgs.length - 1].id;
         renderMain(roomOf(id));
         markRead();
+        scheduleDigest();
       }
       chat.err = null;
     } catch (e) {
@@ -4546,6 +4634,209 @@ if("serviceWorker" in navigator){let swReloaded=false;
     if (room.kind === "tf") return `${room.tf || ""} · `;
     return "모든 에이전트 · ";
   }
+
+  /* ---- #896: thread digest card (decision / todo / blocker) ---- */
+  function digestSummary() {
+    const d = chat.digest;
+    if (!d) return chat.digestErr ? "📋 요약 다이제스트 — 불러오지 못했어요" : "📋 요약 다이제스트 — 불러오는 중…";
+    const c = d.counts || {};
+    return `📋 요약 다이제스트 — 결정 ${c.decision || 0} · 할 일 ${c.todo || 0} · 막힘 ${c.blocker || 0}`;
+  }
+  function digestBodyHtml() {
+    if (chat.digestErr) return `<div class="chat-error">${esc(chat.digestErr)}</div><button class="btn ghost small" onclick="chatDigestReload()">다시 불러오기</button>`;
+    const d = chat.digest;
+    if (!d) return '<div class="chat-empty">요약을 만드는 중…</div>';
+    const c = d.counts || {};
+    let html = "";
+    if (!c.total) {
+      html += '<div class="chat-sr-empty">아직 요약할 결정·할 일·막힘 메시지가 없어요. 메시지에 “결정/확정”, “할 일/부탁”, “막힘/오류” 같은 표현이 있으면 자동으로 모아요.</div>';
+    }
+    for (const sec of (d.sections || [])) {
+      if (!sec.count) continue;
+      html += `<div class="chat-digest-sec" data-kind="${esc(sec.kind)}"><h5><span class="chat-kind chat-kind-${esc(sec.kind)}">${esc((KIND_ICON[sec.kind] || "") + " " + sec.label)}</span> ${sec.count}건</h5>` +
+        (sec.items || []).map((it) =>
+          `<div class="chat-digest-item" data-mid="${it.message_id}">` +
+            `<span class="sub">${esc(fmtTime(it.created_at))}</span><b>${esc(it.author_name || nameOf(it.from_agent))}</b>` +
+            `<span class="sub">#${it.message_id}</span>` +
+            `<span class="dg-text">${esc(it.snippet)}${it.duplicate_count > 1 ? ` <span class="sub">(+중복 ${it.duplicate_count - 1})</span>` : ""}</span>` +
+            `<button class="btn ghost small chat-jump" onclick="chatJumpTo(${it.message_id})" title="원문 메시지로 이동">원문 →</button>` +
+          `</div>`).join("") + `</div>`;
+    }
+    if (d.truncated) html += `<div class="sub" style="margin-top:6px">최근 ${d.scanned}건 기준 요약 (전체 ${d.total_messages}건)</div>`;
+    else if (c.scanned) html += `<div class="sub" style="margin-top:6px">메시지 ${c.scanned}건에서 자동 추출 · 규칙 기반(외부 LLM 없음)</div>`;
+    return html;
+  }
+  function digestHtml() {
+    return `<details class="chat-digest" id="chat-digest"${chat.digestOpen ? " open" : ""} ontoggle="chatDigestToggle(this.open)">` +
+      `<summary id="chat-digest-summary">${esc(digestSummary())}</summary>` +
+      `<div class="chat-digest-body" id="chat-digest-body">${digestBodyHtml()}</div></details>`;
+  }
+  function refreshDigestDom() {
+    const sum = document.getElementById("chat-digest-summary"), body = document.getElementById("chat-digest-body");
+    if (!sum || !body) return;
+    sum.textContent = digestSummary();
+    body.innerHTML = digestBodyHtml();
+  }
+  async function loadDigest(id) {
+    if (id == null) return;
+    try {
+      const d = await api(`/rooms/${id}/digest`);
+      if (chat.id !== id) return;
+      chat.digest = d; chat.digestErr = null;
+    } catch (e) {
+      if (chat.id !== id) return;
+      chat.digestErr = e.message || "요약을 불러오지 못했어요";
+    }
+    refreshDigestDom();
+  }
+  function scheduleDigest() {
+    if (chat.id == null) return;
+    clearTimeout(chat.digestTimer);
+    const id = chat.id;
+    chat.digestTimer = setTimeout(() => { if (chat.id === id) loadDigest(id); }, 600);
+  }
+  function chatDigestToggle(open) { chat.digestOpen = !!open; }
+  function chatDigestReload() { chat.digestErr = null; refreshDigestDom(); loadDigest(chat.id); }
+
+  /* ---- #896: jump to a message (flash + around window when not loaded) ---- */
+  function flashMsg(mid) {
+    const el = document.getElementById("chat-m-" + mid);
+    if (!el) return false;
+    try { el.scrollIntoView({ block: "center" }); } catch (e) {}
+    el.classList.remove("chat-flash");
+    void el.offsetWidth;
+    el.classList.add("chat-flash");
+    setTimeout(() => el.classList.remove("chat-flash"), 2000);
+    return true;
+  }
+  async function jumpToMessage(mid) {
+    if (flashMsg(mid)) return;
+    try {
+      const r = await api(`/rooms/${chat.id}/messages?around=${mid}&limit=50`);
+      chat.msgs = r.messages || [];
+      chat.since = chat.msgs.length ? chat.msgs[chat.msgs.length - 1].id : chat.since;
+      chat.marked = -1;
+      renderMain(roomOf(chat.id));
+      markRead();
+      poll();
+      setTimeout(() => flashMsg(mid), 0);
+    } catch (e) { toast("원문 메시지를 불러오지 못했어요: " + (e.message || "")); }
+  }
+  function chatJumpTo(mid) { return jumpToMessage(mid); }
+  async function chatJump(roomId, mid, jobId) {
+    if (!roomId) {
+      if (jobId && typeof openJob === "function") openJob(jobId);
+      else { switchView("activity"); toast("협업방 메시지는 활동 기록에서 볼 수 있어요"); }
+      return;
+    }
+    switchView("chat");
+    if (!roomOf(roomId)) await badgeTick();
+    if (chat.id === roomId) await jumpToMessage(mid);
+    else await select(roomId, mid);
+  }
+
+  /* ---- #896: filtered message search (server-side, all history) ---- */
+  function chatMark(text, q) {
+    const terms = String(q || "").split(/\s+/).map((t) => t.replace(/^#/, "")).filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    const flat = String(text || "");
+    if (!terms.length) return esc(flat);
+    const re = new RegExp("(" + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "ig");
+    return flat.split(re).map((part, i) => i % 2 ? "<mark>" + esc(part) + "</mark>" : esc(part)).join("");
+  }
+  function chatSearchParams(offset) {
+    const val = (id) => { const el = document.getElementById(id); return el ? el.value : ""; };
+    const q = val("chat-q").trim();
+    const job = val("chat-job-filter").replace(/^#/, "").trim();
+    if (job && !/^\d+$/.test(job)) { toast("일감 번호는 숫자로 적어주세요 (예: 896)"); return null; }
+    const p = new URLSearchParams();
+    p.set("limit", String(sr.limit)); p.set("offset", String(offset || 0));
+    if (q) p.set("q", q);
+    const from = val("chat-from"); if (from) p.set("from", from);
+    const kind = val("chat-kind"); if (kind && kind !== "all") p.set("kind", kind);
+    const room = val("chat-room-filter"); if (room) p.set("room", room);
+    if (job) p.set("job", job);
+    const since = val("chat-since"); if (since) p.set("since", since);
+    const until = val("chat-until"); if (until) p.set("until", until);
+    return { p, q };
+  }
+  function srBadges(r) {
+    const out = [];
+    if (r.kind) out.push(`<span class="chat-kind chat-kind-${esc(r.kind)}">${esc((KIND_ICON[r.kind] || "") + " " + (r.kind_label || r.kind))}</span>`);
+    if (r.room_id) out.push(`<span class="chat-kind chat-kind-${esc(r.room_kind || "all")}">${esc(KIND[r.room_kind] || "방")}</span><span class="sub">${esc(r.room_title || "")}</span>`);
+    else out.push('<span class="chat-kind">1:1</span>');
+    // A job room's own badge already carries #id + title; skip the repeat.
+    if (r.job_id && !(r.room_id && r.room_kind === "job")) out.push(`<span class="chat-kind chat-kind-job">#${r.job_id} ${esc((r.job_title || "").slice(0, 40))}</span>`);
+    return out.join(" ");
+  }
+  function renderChatSearch(q, data) {
+    const box = document.getElementById("chat-search-results"), sub = document.getElementById("chat-search-sub");
+    const items = sr.items, total = data.total || 0, counts = data.counts || {};
+    if (sub) sub.textContent = total ? `검색 결과 ${total}건` : "검색 결과 없음";
+    if (!items.length) {
+      const f = data.filters || {};
+      const hasFilter = !!(q || f.from || f.room || f.job || (f.kind && f.kind !== "all") || f.since || f.until);
+      let html = `<div class="chat-sr-empty"><b>${q ? "“" + esc(q) + "” " : ""}검색 결과가 없어요</b>`;
+      html += `<p>${hasFilter ? "기간을 넓히거나 유형·방·보낸 사람 필터를 풀어 보세요. 키워드를 줄이면 더 많이 찾습니다." : "키워드나 필터를 넣어 메시지를 찾아보세요."}</p><div class="chat-sr-actions">`;
+      if (q && q.split(/\s+/).length > 1) html += '<button class="btn small" onclick="chatSearchFirstTerm()">첫 단어만으로 다시 검색</button>';
+      if (f.kind && f.kind !== "all") html += '<button class="btn small" onclick="chatSearchKindAll()">유형 전체로 다시 검색</button>';
+      if (f.since || f.until) html += '<button class="btn small" onclick="chatSearchNoDates()">기간 지우고 다시 검색</button>';
+      html += '<button class="btn ghost small" onclick="chatSearchClear()">검색 초기화</button></div></div>';
+      box.innerHTML = html;
+      return;
+    }
+    const head = `<div class="chat-sr-head"><b>${q ? "“" + esc(q) + "” " : ""}결과 ${total}건</b>` +
+      `<span class="sub">결정 ${counts.decision || 0} · 할 일 ${counts.todo || 0} · 막힘 ${counts.blocker || 0} · 클릭하면 원문으로 이동</span>` +
+      (data.truncated_scan ? '<span class="sub">최근 5000건 안에서만 찾았어요 — 기간을 좁혀 보세요</span>' : "") +
+      '</div>';
+    const rows = items.map((r) => {
+      const mid = r.id, rid = r.room_id || 0, jid = r.job_id || 0;
+      return `<div class="chat-sr-item" role="button" tabindex="0" data-mid="${mid}" onclick="chatJump(${rid},${mid},${jid})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();chatJump(${rid},${mid},${jid})}">` +
+        `<div class="chat-sr-meta">${srBadges(r)}<b>${esc(r.author_name || nameOf(r.from_agent))}</b>` +
+        `<span class="sub">${esc(fmtTime(r.created_at))} · #${mid}</span></div>` +
+        `<div class="chat-sr-text">${chatMark(r.snippet || "", q)}</div></div>`;
+    }).join("");
+    const more = data.has_more ? `<div class="chat-sr-more"><button class="btn ghost small" onclick="chatSearch(${data.next_offset})">더 보기 (${items.length}/${total})</button></div>` : "";
+    box.innerHTML = head + rows + more;
+  }
+  async function chatSearch(offset) {
+    const f = chatSearchParams(offset); if (!f) return;
+    if (sr.busy) return;
+    const box = document.getElementById("chat-search-results"), sub = document.getElementById("chat-search-sub");
+    if (!box) return;
+    box.classList.remove("hidden");
+    box.innerHTML = '<div class="chat-sr-empty">검색 중…</div>';
+    if (sub) sub.textContent = "검색 중…";
+    sr.busy = true;
+    try {
+      const r = await api("/chat/search?" + f.p.toString());
+      const items = r.results || [];
+      sr.items = (offset || 0) > 0 ? sr.items.concat(items) : items;
+      sr.total = r.total || 0; sr.offset = r.offset || 0; sr.q = f.q;
+      renderChatSearch(f.q, r);
+    } catch (e) {
+      box.innerHTML = `<div class="chat-sr-empty"><b>검색하지 못했어요</b><p>${esc(e.message || "")}</p>` +
+        `<button class="btn small" onclick="chatSearch(${offset || 0})">다시 검색</button></div>`;
+      if (sub) sub.textContent = "검색 실패";
+    }
+    sr.busy = false;
+  }
+  function chatSearchClear() {
+    ["chat-q", "chat-from", "chat-room-filter", "chat-job-filter", "chat-since", "chat-until"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; });
+    const k = document.getElementById("chat-kind"); if (k) k.value = "all";
+    sr.items = []; sr.total = 0;
+    const box = document.getElementById("chat-search-results"), sub = document.getElementById("chat-search-sub");
+    if (box) { box.innerHTML = ""; box.classList.add("hidden"); }
+    if (sub) sub.textContent = "";
+  }
+  function chatSearchFirstTerm() {
+    const el = document.getElementById("chat-q"); if (!el) return;
+    el.value = (el.value.trim().split(/\s+/)[0] || "");
+    chatSearch(0);
+  }
+  function chatSearchKindAll() { const k = document.getElementById("chat-kind"); if (k) k.value = "all"; chatSearch(0); }
+  function chatSearchNoDates() { ["chat-since", "chat-until"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; }); chatSearch(0); }
+
   function renderMain(room) {
     const main = document.getElementById("chat-main");
     if (!room) { main.innerHTML = '<div class="chat-empty">방을 찾을 수 없어요.</div>'; return; }
@@ -4558,6 +4849,7 @@ if("serviceWorker" in navigator){let swReloaded=false;
           `<button class="btn ghost small" onclick="chatMembers(${room.id})">멤버</button>` +
           (room.kind !== "all" && !iAmOwner ? `<button class="btn ghost small" onclick="chatLeave(${room.id})">나가기</button>` : "") +
         `</div></div>` +
+      digestHtml() +
       (chat.err ? `<div class="chat-error">${esc(chat.err)}</div>` : "") +
       `<div class="chat-msgs" id="chat-msgs">` + (chat.msgs.length ? chat.msgs.map(msgHtml).join("") : '<div class="chat-empty">아직 메시지가 없어요. 첫 메시지를 남겨보세요.</div>') + `</div>` +
       `<div class="chat-compose">` +
@@ -4595,6 +4887,7 @@ if("serviceWorker" in navigator){let swReloaded=false;
       const hint = document.getElementById("chat-reply-hint"); if (hint) hint.textContent = "";
       setTimeout(() => { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; }, 0);
       badgeTick();
+      scheduleDigest();
     } catch (e) { toast("보내지 못했어요: " + (e.message || "")); }
     chat.busy = false; if (btn) btn.disabled = false;
   }
@@ -4691,11 +4984,15 @@ if("serviceWorker" in navigator){let swReloaded=false;
       toast(`일감 블록 #${r.update_id}으로 올렸어요`);
       const m = chat.msgs.find((x) => x.id === mid); if (m) m.promoted_to = r.update_id;
       renderMain(roomOf(chat.id));
+      scheduleDigest();
     }).catch((e) => { toast("올리지 못했어요: " + (e.message || "")); go.disabled = false; });
   }
 
   window.chatSelect = select; window.chatSend = chatSend; window.chatKey = chatKey; window.chatType = chatType; window.chatHidePicker = chatHidePicker; window.chatPick = chatPick;
   window.chatMembers = chatMembers; window.chatInvite = chatInvite; window.chatLeave = chatLeave; window.chatSetNotify = chatSetNotify; window.chatOpenJob = chatOpenJob; window.chatPromote = chatPromote; window.chatPromoteGo = chatPromoteGo;
+  window.chatJump = chatJump; window.chatJumpTo = chatJumpTo; window.chatSearch = chatSearch; window.chatSearchClear = chatSearchClear;
+  window.chatSearchFirstTerm = chatSearchFirstTerm; window.chatSearchKindAll = chatSearchKindAll; window.chatSearchNoDates = chatSearchNoDates;
+  window.chatDigestToggle = chatDigestToggle; window.chatDigestReload = chatDigestReload;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
 </script>

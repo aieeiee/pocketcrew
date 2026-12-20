@@ -509,6 +509,14 @@ try:
     chatrooms.attach(_sys.modules[__name__])
 except ImportError:
     chatrooms = None
+# Chat thread digest & filtered message search (#896): rule-based, no LLM key.
+try:
+    import sys as _sys
+
+    import chatdigest
+    chatdigest.attach(_sys.modules[__name__])
+except ImportError:
+    chatdigest = None
 ROOM_SCOPE = " AND room_id IS NULL" if chatrooms else ""   # the 1:1 endpoint shows only 1:1 messages
 
 # Seed agents: id -> (name, role, department, parent_id, icon).
@@ -3837,39 +3845,70 @@ def global_search(agent, query, types=None, limit=20):
                     item["link"] = d["url"]
                 results.append(item)
         if "message" in wanted:
-            visible = ("1=1" if privileged else
-                       "(m.from_agent=? OR m.to_agent=? OR m.to_agent IS NULL"
-                       " OR EXISTS (SELECT 1 FROM jobs j"
-                       " WHERE j.id = m.job_id"
-                       " AND (j.from_agent=? OR j.to_agent=?)))")
-            vparams = [] if privileged else [agent, agent, agent, agent]
+            # #896: room messages are readable only inside rooms the caller
+            # belongs to (before, a room message had to_agent NULL and matched
+            # the broadcast branch for everyone); non-room 1:1 keeps its rules.
+            if privileged:
+                visible = "1=1"
+                vparams = []
+            else:
+                vis = ["(m.room_id IS NULL AND (m.from_agent=? OR m.to_agent=?"
+                       " OR m.to_agent IS NULL OR EXISTS (SELECT 1 FROM jobs j2"
+                       " WHERE j2.id = m.job_id"
+                       " AND (j2.from_agent=? OR j2.to_agent=?))))"]
+                vparams = [agent, agent, agent, agent]
+                if chatrooms:
+                    readable = [r["id"] for r in (
+                        row_dict(x) for x in conn.execute(
+                            "SELECT * FROM chat_rooms"))
+                        if chatrooms.is_member(conn, r, agent)]
+                    if readable:
+                        marks = ",".join("?" * len(readable))
+                        vis.append(f"m.room_id IN ({marks})")
+                        vparams.extend(readable)
+                visible = "(" + " OR ".join(vis) + ")"
             expr = ("m.body || ' ' || m.from_agent || ' '"
                     " || COALESCE(m.to_agent,'') || ' #'"
                     " || COALESCE(m.job_id,'') || ' '"
+                    " || COALESCE(r.title,'') || ' '"
                     " || COALESCE(j.title,'')")
             match, mp = _match_clause(expr, terms)
             where = f"{visible} AND {match}"
             counts["message"] = conn.execute(
                 "SELECT COUNT(*) FROM messages m"
+                " LEFT JOIN chat_rooms r ON r.id = m.room_id"
                 " LEFT JOIN jobs j ON j.id = m.job_id"
                 f" WHERE {where}", (*vparams, *mp)).fetchone()[0]
             for r in conn.execute(
-                    "SELECT m.id, m.job_id, m.from_agent, m.to_agent,"
-                    " m.body, m.created_at, j.title AS job_title"
+                    "SELECT m.id, m.job_id, m.room_id, m.from_agent,"
+                    " m.to_agent, m.body, m.created_at, m.promoted_to,"
+                    " r.kind AS room_kind, r.title AS room_title,"
+                    " j.title AS job_title, u.type AS promoted_type"
                     " FROM messages m"
+                    " LEFT JOIN chat_rooms r ON r.id = m.room_id"
                     " LEFT JOIN jobs j ON j.id = m.job_id"
+                    " LEFT JOIN job_updates u ON u.id = m.promoted_to"
                     f" WHERE {where} ORDER BY m.id DESC LIMIT ?",
                     (*vparams, *mp, limit)):
                 d = row_dict(r)
+                mkind = (chatdigest.classify(d["body"],
+                                             d.get("promoted_type"))["kind"]
+                         if chatdigest else None)
                 results.append({
                     "type": "message", "id": d["id"],
                     "job_id": d["job_id"],
-                    "title": d["job_title"] or "협업 메시지",
+                    "room_id": d["room_id"],
+                    "room_kind": d["room_kind"],
+                    "room_title": d["room_title"],
+                    "title": (d["room_title"] or d["job_title"]
+                              or "협업 메시지"),
                     "job_title": d["job_title"],
                     "snippet": _search_snippet(d["body"], terms),
                     "agent": d["from_agent"], "to_agent": d["to_agent"],
+                    "message_kind": mkind,
                     "created_at": d["created_at"],
-                    "url": (f"/?job={d['job_id']}" if d["job_id"] else "/")})
+                    "url": (f"/?job={d['job_id']}" if d["job_id"]
+                            else "/")})
     order = {t: i for i, t in enumerate(SEARCH_TYPES)}
     results.sort(key=lambda r: (order[r["type"]],
                                 -(r["id"] if r["type"] != "job" else 0)))
@@ -4351,6 +4390,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, global_search(
                     agent, qs.get("q", [""])[0], types or None,
                     int(qs.get("limit", ["20"])[0])))
+            if chatdigest and chatdigest.owns("GET", path):
+                return chatdigest.handle_get(self, agent, path, qs)
             if chatrooms and chatrooms.owns("GET", path):
                 return chatrooms.handle_get(self, agent, path, qs)
             if path == "/collab/messages":
