@@ -2,6 +2,7 @@ FROM python:3.12-alpine
 WORKDIR /app
 COPY gateway.py chatrooms.py mcp_server.py templates.py dashboard.html gwctl.py backup-db.py \
      make-icons.py manifest.webmanifest sw.js ./
+COPY brand/ ./brand/
 RUN python3 make-icons.py --web-only \
  && adduser -D gateway && mkdir -p /data && chown -R gateway:gateway /data
 USER gateway

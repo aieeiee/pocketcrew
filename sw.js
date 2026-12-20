@@ -1,7 +1,8 @@
-const CACHE = "gw-shell-v33";
+const CACHE = "gw-shell-v34";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c =>
-    c.addAll(["/dashboard", "/manifest.webmanifest", "/icon-192.png"])));
+    c.addAll(["/dashboard", "/manifest.webmanifest", "/icon-192.png",
+              "/brand/pocketcrew-symbol.svg", "/brand/pocketcrew-wordmark-dark.svg"])));
   self.skipWaiting();
 });
 self.addEventListener("activate", e => e.waitUntil(

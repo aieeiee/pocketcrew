@@ -110,11 +110,13 @@ class StorageAndBuildConfigTest(unittest.TestCase):
         spec.loader.exec_module(mod)
         with tempfile.TemporaryDirectory() as out_dir:
             written = mod.generate_icons(out_dir, web_only=True)
-            self.assertEqual(len(written), 2)
-            for name in ("icon-192.png", "icon-512.png"):
-                p = Path(out_dir) / name
+            sizes = (16, 32, 180, 192, 512)
+            self.assertEqual(len(written), len(sizes))
+            for size in sizes:
+                p = Path(out_dir) / f"icon-{size}.png"
                 self.assertTrue(p.exists())
-                self.assertTrue(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+                self.assertEqual(p.read_bytes(),
+                                 (ROOT / "brand" / f"pocketcrew-icon-{size}.png").read_bytes())
             self.assertFalse((Path(out_dir) / "android").exists())
 
     def test_dockerfile_generates_icons_instead_of_copying_untracked_pngs(self):

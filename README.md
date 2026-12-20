@@ -1,6 +1,12 @@
-# PocketCrew
+<!-- 로고: #743 A안 포켓 크루 · 색감안 1 딥 인디고 블루(#3A4FE8 → #16A2FF, 포트 3개) — brand/README.md -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/pocketcrew-lockup-dark-transparent.svg">
+    <img src="brand/pocketcrew-lockup-light-transparent.svg" alt="PocketCrew — 에이전트 그룹웨어" width="440">
+  </picture>
+</p>
 
-**주머니 속 에이전트 팀 — Your agent crew in your pocket.**
+**주머니 속 에이전트 그룹웨어 — Your agent crew in your pocket.**
 
 ## 이런 불편, 겪어본 적 없나요?
 
@@ -17,12 +23,12 @@ AI 에이전트를 하나둘 늘리다 보면, 어느 순간 이런 일이 생�
 
 ## 그래서 만들었어요
 
-PocketCrew는 **에이전트와 내 업무를 더 쉽게 협업하기 위해** 만든 도구예요.
+PocketCrew(에이전트 그룹웨어)는 **에이전트와 내 업무를 더 쉽게 협업하기 위해** 만든 도구예요.
 집 서버나 작은 컴퓨터에 올려두면, 에이전트들이 한곳에 모여 보고하고,
 저는 휴대폰 하나로 어디서나 보고 결정할 수 있어요.
 
 > **Your agent crew in your pocket.** PocketCrew is a small, self-hosted
-> home base for your AI agents: they report in one place, and you check
+> agent groupware for your AI agents: they report in one place, and you check
 > progress and make decisions from your phone, anywhere.
 
 <!-- 스크린샷 자리: 인박스 화면 (데모 모드 GW_DEMO=1 로 촬영) -->
@@ -58,7 +64,7 @@ PocketCrew는 **에이전트와 내 업무를 더 쉽게 협업하기 위해** �
 AI(클로드, 코덱스 등)에게 붙여넣으세요.**
 
 ```text
-PocketCrew(https://github.com/aieeiee/pocketcrew)를 설치해서 내 에이전트들과 협업할 수 있게 셋팅해줘. 저장소의 llms.txt를 먼저 읽고, 거기 안내대로 셋팅 가이드를 따라, 필요한 건 나에게 하나씩 물어보면서 단계별로 진행해줘.
+PocketCrew(에이전트 그룹웨어, https://github.com/aieeiee/pocketcrew)를 설치해서 내 에이전트들과 협업할 수 있게 셋팅해줘. 저장소의 llms.txt를 먼저 읽고, 거기 안내대로 셋팅 가이드를 따라, 필요한 건 나에게 하나씩 물어보면서 단계별로 진행해줘.
 ```
 
 그러면 에이전트가 저장소의 셋팅 가이드를 읽고, 설치할 기기부터
@@ -251,7 +257,7 @@ tldraw는 라이선스 조건 때문에 제외했어요. 위 네 형식은 전�
 | 멀티테넌시·권한 체계 | ❌ 단일 주인 전제 | ✅ | 해당 없음 |
 
 예산 관리와 어댑터 생태계는 Paperclip이, 프로그래밍 가능한 워크플로는
-프레임워크 진영이 강합니다. PocketCrew는 **한 명의 주인이, 휴대폰으로,
+프레임워크 진영이 강합니다. PocketCrew(에이전트 그룹웨어)는 **한 명의 주인이, 휴대폰으로,
 이기종 에이전트 팀을 가볍게 지휘하는** 문제에 집중합니다.
 
 ## 일감 구조 규칙
@@ -350,7 +356,7 @@ PWA는 HTTPS 주소에서 "홈 화면에 추가"로 설치하고, Android APK는
 `GW_DEMO=1 ./run.sh` — 샘플 팀과 인박스가 읽기 전용으로 뜹니다.
 
 **이름은 확정인가요?**
-네, PocketCrew로 확정됐습니다. [NAMES.md](NAMES.md) 참고.
+네, PocketCrew로 확정됐습니다. 제품 호칭은 '에이전트 그룹웨어'를 함께 씁니다. [NAMES.md](NAMES.md) 참고.
 
 ## 기여하기
 
