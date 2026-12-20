@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#101218">
-<link rel="icon" href="/icon-192.png">
-<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="/brand/pocketcrew-symbol.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
 <meta name="mobile-web-app-capable" content="yes">
-<title>일하는 AI · 에이전트 게이트웨이</title>
+<title>PocketCrew — 에이전트 그룹웨어</title>
 <style>
 :root{
   --bg:#0d0f12; --panel:#15181d; --panel2:#1a1e25; --line:#262c35;
@@ -21,9 +23,9 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;backgrou
 img,video{max-width:100%}
 aside{width:228px;flex:0 0 228px;background:#101318;border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow-y:auto}
 .logo{display:flex;align-items:center;gap:10px;padding:2px 8px 16px}
-.logo .mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#00bfa5);display:grid;place-items:center;font-size:16px}
-.logo b{font-size:15px;display:block}
-.logo span{font-size:11px;color:var(--muted)}
+.logo .mark{width:32px;height:32px;display:block;flex:none}
+.logo .wordmark{display:block;width:96px;height:21px;max-width:none;flex:none;margin:-1px 0 -3px -6px}
+.logo span{display:block;font-size:10.5px;font-weight:500;line-height:1.2;color:var(--muted)}
 .navlabel{font-size:10px;letter-spacing:.12em;color:var(--muted);margin:14px 8px 5px}
 .nav{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;color:var(--muted);
   padding:7px 9px;border-radius:7px;font-size:13.5px;cursor:pointer}
@@ -616,7 +618,7 @@ main{width:100%}
 </head>
 <body>
 <aside>
-  <div class="logo"><div class="mark">🤖</div><div><b>일하는 AI</b><span>agent gateway</span></div></div>
+  <div class="logo"><img class="mark" src="/brand/pocketcrew-symbol.svg" width="32" height="32" alt=""><div><img class="wordmark" src="/brand/pocketcrew-wordmark-dark.svg" width="96" height="21" alt="PocketCrew"><span>에이전트 그룹웨어</span></div></div>
   <div class="navlabel">WORK</div>
   <button class="nav active" data-view="inbox">📥 내 결정 대기 <span class="count" id="count-inbox">–</span></button>
   <button class="nav" data-view="issues">🎯 목표·일감 <span class="count" id="count-jobs">–</span></button>
@@ -1427,7 +1429,7 @@ function renderAuth(){
       overlay.className="login-overlay";document.body.appendChild(overlay);}
     overlay.dataset.notice=authNotice||"";
     overlay.innerHTML=`<div class="login-card">
-      <h1>🤖 일하는 AI 로그인</h1>
+      <h1>🤖 PocketCrew 로그인</h1>
       <div class="sub" style="margin-bottom:14px;line-height:1.55">아직 이 기기는 연결되지 않았어요.
       아래에서 연결 코드를 받고, 승인하면 자동으로 로그인돼요.</div>
       ${authHtml}</div>`;

@@ -31,6 +31,42 @@ BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("GW_DB", BASE / "gateway.db"))
 TOKENS_PATH = Path(os.environ.get("GW_TOKENS_FILE", BASE / "tokens.json"))
 
+# Public static assets served without auth: the PWA shell files at the
+# root plus the PocketCrew brand logo files under /brand/ (favicon,
+# dashboard header, README lockups). Root icons are generated from the
+# brand/ sources by make-icons.py; when a generated copy is missing (a
+# dev checkout that skipped the build step) the brand/ source is served
+# instead so the URLs always resolve.
+PUBLIC_STATIC = {
+    "/sw.js": "text/javascript",
+    "/manifest.webmanifest": "application/manifest+json",
+    "/icon-16.png": "image/png",
+    "/icon-32.png": "image/png",
+    "/icon-180.png": "image/png",
+    "/icon-192.png": "image/png",
+    "/icon-512.png": "image/png",
+    "/brand/pocketcrew-symbol.svg": "image/svg+xml",
+    "/brand/pocketcrew-wordmark-light.svg": "image/svg+xml",
+    "/brand/pocketcrew-wordmark-dark.svg": "image/svg+xml",
+    "/brand/pocketcrew-lockup-light.svg": "image/svg+xml",
+    "/brand/pocketcrew-lockup-dark.svg": "image/svg+xml",
+    "/brand/pocketcrew-lockup-light-transparent.svg": "image/svg+xml",
+    "/brand/pocketcrew-lockup-dark-transparent.svg": "image/svg+xml",
+}
+
+
+def _public_static_file(path):
+    """File behind a PUBLIC_STATIC path, or None when it is not on disk."""
+    name = path.lstrip("/")
+    candidates = [BASE / name]
+    if name.startswith("icon-"):
+        candidates.append(BASE / "brand" / f"pocketcrew-{name}")
+    for f in candidates:
+        if f.is_file():
+            return f
+    return None
+
+
 def _data_dir():
     """Directory for mutable runtime state (files/, .session-secret).
     Uses GW_DATA_DIR when set, otherwise DB_PATH.parent so containerized runs
@@ -2817,7 +2853,7 @@ def export_obsidian_zip(jobs):
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        index = ["# 일하는 AI — 목표 구조", ""]
+        index = ["# PocketCrew — 에이전트 그룹웨어 — 목표 구조", ""]
         for j in jobs:
             if (j.get("kind") or "task") == "goal":
                 index.append(f"- [[{note_name(j)[:-3]}]]")
@@ -3462,9 +3498,7 @@ class Handler(BaseHTTPRequestHandler):
             # connect-src those fetches are blocked (#551 review).
             return ("default-src 'self'; connect-src 'self' https:; "
                     "frame-ancestors 'none'")
-        if (path.startswith("/vendor/")
-                or path in ("/manifest.webmanifest",
-                            "/icon-192.png", "/icon-512.png")):
+        if path.startswith("/vendor/") or path in PUBLIC_STATIC:
             return "default-src 'self'; frame-ancestors 'none'"
         if "text/html" in ctype or "image/svg+xml" in ctype:
             # Uploaded active content must not run in this origin.
@@ -3637,19 +3671,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if path in ("/manifest.webmanifest", "/sw.js",
-                        "/icon-192.png", "/icon-512.png"):
-                f = BASE / path.lstrip("/")
-                if not f.exists():
+            if path in PUBLIC_STATIC:
+                f = _public_static_file(path)
+                if f is None:
                     return self.send_json(404, {"error": "not found"})
                 body = f.read_bytes()
-                ctype = {"manifest.webmanifest": "application/manifest+json",
-                         "sw.js": "text/javascript"}.get(
-                             path.lstrip("/"), "image/png")
                 self.send_response(200)
-                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Type", PUBLIC_STATIC[path])
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control",
+                                 "public, max-age=604800"
+                                 if path.startswith("/brand/") else "no-store")
                 self.end_headers()
                 self.wfile.write(body)
                 return

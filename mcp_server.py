@@ -452,9 +452,9 @@ def serve_http(port):
                           "code_challenge", "scope", "resource"))
             self.send_html(200, """<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>PocketCrew 연결</title>
+<title>PocketCrew — 에이전트 그룹웨어 연결</title>
 <body style="font-family:sans-serif;max-width:480px;margin:40px auto;padding:0 16px">
-<h2>🤖 PocketCrew 에이전트 연결</h2>
+<h2>🤖 PocketCrew — 에이전트 그룹웨어 연결</h2>
 <p>외부 에이전트(ChatGPT 등)가 일감 조회·입력 도구만 사용할 수 있게 연결합니다.
 승인·삭제 권한은 없습니다.</p>
 <p>연결할 에이전트 이름을 입력하세요. 주인 대시보드에 연결 승인 카드가 뜨고,
@@ -487,7 +487,7 @@ def serve_http(port):
                      None, None, None, "pending", time.time()))
             self.send_html(200, """<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>PocketCrew 승인 대기</title>
+<title>PocketCrew — 에이전트 그룹웨어 승인 대기</title>
 <body style="font-family:sans-serif;max-width:480px;margin:40px auto;padding:0 16px">
 <h2>🔐 주인 승인 대기 중</h2>
 <p><b>%s</b> 연결 요청을 보냈어요. 주인 대시보드의 연결 승인 카드에서

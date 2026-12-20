@@ -1,6 +1,6 @@
 # AGENTS.md — PocketCrew 코딩 에이전트 정본 규칙
 
-> **한 줄 정체성:** PocketCrew는 **Python 3.10+ 표준 라이브러리 전용(의존성 0)** + **SQLite** 기반의 단일 자가호스팅 에이전트 게이트웨이입니다.
+> **한 줄 정체성:** PocketCrew(에이전트 그룹웨어)는 **Python 3.10+ 표준 라이브러리 전용(의존성 0)** + **SQLite** 기반의 단일 자가호스팅 에이전트 그룹웨어입니다.
 > 셋팅·사용 안내 문맥은 [llms.txt](llms.txt), 기여 절차는 [CONTRIBUTING.md](CONTRIBUTING.md)를 함께 참고하세요.
 
 ---
