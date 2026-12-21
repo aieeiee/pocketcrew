@@ -254,6 +254,10 @@ input,select,textarea,button{font:inherit}
 .login-next b{color:var(--text)}
 .login-steps{margin:10px 0 0;padding-left:18px;line-height:1.65;text-align:left}
 .login-steps b{color:var(--text)}
+.login-paths{width:100%;border-collapse:collapse;margin:12px 0 0;text-align:left;line-height:1.55}
+.login-paths caption{text-align:left;color:var(--text);font-weight:700;padding:0 0 6px}
+.login-paths th,.login-paths td{border:1px solid var(--line);padding:6px 8px;font-weight:400}
+.login-paths th{color:var(--text);background:var(--panel2);white-space:nowrap}
 .btn{background:var(--accent);border:0;color:#fff;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
 .btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
 .btn.small{padding:4px 10px;font-size:12px}
@@ -1380,16 +1384,24 @@ function relTime(iso){
 }
 function matches(q,...fields){return !q||fields.join(" ").toLowerCase().includes(q)}
 
-let authNotice="", sessionOwner=false, sessionRenewed=false, authChecked=false;
+let authNotice="", authState="", sessionOwner=false, sessionRenewed=false, authChecked=false;
+// #952 상태 분리: ""=미연결 / expired=토큰·세션이 있었을 때만 만료 /
+// unknown=확인 불가(네트워크 오류, 만료로 부르지 않음) / loggedout.
+const AUTH_STATUS_TEXT={
+  "":"아직 이 기기는 연결되지 않았어요. 아래에서 연결 코드를 받고 승인하면 자동으로 로그인돼요.",
+  expired:"로그인이 만료됐어요. 연결 코드를 다시 받아 승인하면 하던 일을 이어서 할 수 있어요.",
+  unknown:"로그인 상태를 확인하지 못했어요. 인터넷·사설망 연결을 확인하고 다시 시도해 주세요.",
+  loggedout:"로그아웃했어요. 다시 로그인하면 이어서 쓸 수 있어요."};
 async function api(path, method="GET", payload=null){
   const headers={"Content-Type":"application/json"};
   if(token)headers.Authorization="Bearer "+token;
   const r = await fetch(path,{method,headers,
     body: payload?JSON.stringify(payload):null});
   if(r.status===401){
+    const hadAuth=!!token||sessionOwner;
     if(token){token="";localStorage.removeItem("gw_token");}
     sessionOwner=false;autoOwner=false;
-    authNotice="세션이 만료됐어요. 연결 코드로 다시 로그인하면 바로 이어져요.";authChecked=true;
+    authState=hadAuth?"expired":"";authNotice="";authChecked=true;
     renderAuth();const e401=new Error("unauthorized");e401.status=401;throw e401}
   const data = await r.json();
   if(!r.ok){const e=new Error(data.error||("HTTP "+r.status));
@@ -1409,8 +1421,7 @@ function renderAuth(){
     ? `👑 <b>${esc(me?me.name:myId||"?")}</b>으로 로그인됨${myId&&myId!=="owner"?' (에이전트)':""}
        <div class="sub" style="margin:3px 0">이 기기에서는 30일 동안 로그인이 유지돼요.</div>
        <a href="#" onclick="logout();return false" style="color:var(--muted)">로그아웃</a>`
-    : `${authNotice?`<div class="sub" style="margin-bottom:7px;color:#fdd663">${esc(authNotice)}</div>`:""}
-      <div class="sub" style="margin-bottom:7px;line-height:1.5">
+    : `<div class="sub" style="margin-bottom:7px;line-height:1.5">
         사설망(Tailscale) 안에서는 자동으로 로그인돼요. 자동 로그인이 안 되면 지금 이 주소가 사설망 주소인지, 서버를 관리하는 분에게 확인하세요.</div>
       <div class="sub" style="margin-bottom:7px;line-height:1.5">
         코드는 <b>이미 로그인된 내 기기</b>나, 서버에서 사설망 주소로 연 화면의 '내 결정 대기' 맨 위 승인 카드에서 승인해요.</div>
@@ -1420,6 +1431,13 @@ function renderAuth(){
         <p><b>처음 설치하셨다면,</b> 서버가 있는 컴퓨터에서 사설망 주소로 이 화면을 먼저 여세요. 자동으로 로그인된 그 화면에서 이 기기의 코드를 승인할 수 있어요.</p>
         <p><b>코드를 전달받으셨다면,</b> 코드를 준 사람에게 승인 카드에서 승인해 달라고 하세요. 승인되는 순간 이 화면이 자동으로 바뀌어요. 이 창은 닫지 마세요.</p>
       </div>
+      <table class="login-paths">
+        <caption>어떻게 연결하나요?</caption>
+        <tr><th>사람이 쓰는 기기</th><td>연결 코드</td></tr>
+        <tr><th>AI 팀원(에이전트) 연결</th><td>이름으로 연결 요청</td></tr>
+        <tr><th>이미 토큰을 받았음</th><td>고급 옵션에서 토큰 입력</td></tr>
+        <tr><th>사설망 안</th><td>자동 로그인(할 일 없음)</td></tr>
+      </table>
       <div class="sub" style="margin:9px 0 5px">에이전트라면 이름만으로 연결할 수 있어요. 주인 승인 후 전용 토큰이 발급돼요.</div>
       <input id="agent-name" placeholder="에이전트 이름 (예: 리서처)" style="margin-bottom:7px"
         onkeydown="if(event.key==='Enter')startAgentPairing()">
@@ -1433,15 +1451,14 @@ function renderAuth(){
   if(showLogin){
     document.getElementById("authbox").innerHTML="로그인이 필요해요. 전체 화면 로그인에서 연결 코드를 받아 승인해 주세요.";
     // 5초 새로고침이 입력 중인 이름·발급된 코드를 지우지 않게, 이미 떠 있으면 유지
-    if(overlay&&overlay.dataset.notice===(authNotice||""))return;
+    if(overlay&&overlay.dataset.notice===(authState||""))return;
     if(!overlay){overlay=document.createElement("div");overlay.id="login-overlay";
       overlay.className="login-overlay";document.body.appendChild(overlay);}
-    overlay.dataset.notice=authNotice||"";
+    overlay.dataset.notice=authState||"";
     overlay.innerHTML=`<div class="login-card">
       <h1>🤖 PocketCrew 로그인</h1>
       <div class="login-intro">PocketCrew — 내 AI 팀원의 할 일과 결정을 한곳에서 보는 공간이에요.</div>
-      <div class="sub" style="margin-bottom:14px;line-height:1.55">아직 이 기기는 연결되지 않았어요.
-      아래에서 연결 코드를 받고, 승인하면 자동으로 로그인돼요.</div>
+      <div class="sub" data-auth-state="${esc(authState)}" style="margin-bottom:14px;line-height:1.55">${esc(AUTH_STATUS_TEXT[authState]||AUTH_STATUS_TEXT[""])}${authState==="unknown"?` <button class="btn ghost small" onclick="refresh()">다시 시도</button>`:""}</div>
       ${authHtml}</div>`;
   }else{
     if(overlay)overlay.remove();
@@ -1458,7 +1475,7 @@ function pairCountdown(box,d,who){
     if(el)el.textContent=Math.floor(left/60)+"분 "+String(left%60).padStart(2,"0")+"초";
     if(left--<=0&&pairTimer){clearInterval(pairTimer);pairTimer=null;
       box.innerHTML=`<div class="sub" style="text-align:center;padding:8px 0">
-        코드가 만료됐어요.<br><button class="btn small" style="margin-top:7px"
+        코드가 만료됐어요(60분). 새 코드를 받아 주세요.<br><button class="btn small" style="margin-top:7px"
         onclick="${who}">새 코드 받기</button></div>`;}
   };
   tick();
@@ -1487,13 +1504,13 @@ async function pollPairing(box,d,who,onApproved){
       if(s.status==="approved"&&s.token){
         clearInterval(timer);if(pairTimer)clearInterval(pairTimer);
         token=s.token;localStorage.setItem("gw_token",token);
-        myId=s.agent_id||myId;sessionOwner=true;authNotice="";
+        myId=s.agent_id||myId;sessionOwner=true;authNotice="";authState="";
         if(onApproved)onApproved(s);
         if(!onApproved){renderAuth();refresh();}
       }else if(s.status==="rejected"){
         clearInterval(timer);if(pairTimer)clearInterval(pairTimer);
         box.innerHTML=`<div class="sub" style="text-align:center;padding:8px 0">
-          연결이 반려됐어요.<br><button class="btn small" style="margin-top:7px"
+          연결이 반려됐어요. 승인하는 분과 코드를 다시 확인하고 다시 요청해 주세요.<br><button class="btn small" style="margin-top:7px"
           onclick="${who}">다시 요청하기</button></div>`;
       }
     }catch(e){}
@@ -1539,13 +1556,13 @@ async function startAgentPairing(){
   }catch(e){box.innerHTML=`<div class="sub">${errorHtml("연결을 요청하지 못했어요",e)}
     <button class="btn ghost small" onclick="startAgentPairing()">다시 시도</button></div>`;}
 }
-function login(){if(needInput("tok","토큰을 입력해 주세요"))return;token=document.getElementById("tok").value.trim();localStorage.setItem("gw_token",token);authNotice="";renderAuth();refresh()}
+function login(){if(needInput("tok","토큰을 입력해 주세요"))return;token=document.getElementById("tok").value.trim();localStorage.setItem("gw_token",token);authNotice="";authState="";renderAuth();refresh()}
 async function logout(){
   try{await fetch("/logout",{method:"POST",
     headers:token?{Authorization:"Bearer "+token}:{}})}catch(e){}
   token="";localStorage.removeItem("gw_token");
   myId="";sessionOwner=false;autoOwner=false;pendingPairs=[];
-  authNotice="로그아웃했어요. 다시 로그인하면 이어서 쓸 수 있어요.";authChecked=true;
+  authNotice="";authState="loggedout";authChecked=true;
   renderAuth();
 }
 async function decidePair(code,approve){
@@ -3919,6 +3936,7 @@ async function _refreshInner(){
   try{
     const probe=await fetch("/whoami");
     if(probe.ok){
+      if(authState==="unknown"||authState==="expired")authState="";
       const who=await probe.json();
       myId=who.agent;demoMode=!!who.demo;
       autoOwner=who.auth==="tailscale";
@@ -3929,7 +3947,9 @@ async function _refreshInner(){
       if(r.ok){const who=await r.json();myId=who.agent;
         autoOwner=false;sessionOwner=false;}
     }
-  }catch(e){}
+  }catch(e){
+    if(!token&&!sessionOwner&&!autoOwner)authState="unknown";
+  }
   authChecked=true;
   if(!token&&!autoOwner&&!sessionOwner&&!demoMode){renderAuth();return;}
   try{

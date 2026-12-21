@@ -63,7 +63,7 @@ class LoginCardCopyTest(unittest.TestCase):
         end = cls.render_auth.index("${authHtml}</div>`;", start) + len("${authHtml}</div>`;")
         cls.overlay = cls.render_auth[start:end]
         # The logged-out branch of authHtml (sits inside the overlay card).
-        b_start = cls.render_auth.index(": `${authNotice?")
+        b_start = cls.render_auth.index(': `<div class="sub" style="margin-bottom:7px')
         b_end = cls.render_auth.index("const showLogin=", b_start)
         cls.logged_out = cls.render_auth[b_start:b_end]
 
@@ -72,7 +72,8 @@ class LoginCardCopyTest(unittest.TestCase):
         self.assertIn(INTRO, txt)
         # Card top: after the title, before the connection status line.
         self.assertLess(txt.index("PocketCrew 로그인"), txt.index(INTRO))
-        self.assertLess(txt.index(INTRO), txt.index("아직 이 기기는 연결되지 않았어요"))
+        # #952: status line is state-keyed (AUTH_STATUS_TEXT); intro precedes it.
+        self.assertLess(self.overlay.index(INTRO), self.overlay.index("data-auth-state"))
         self.assertEqual(txt.count(INTRO), 1)
 
     def test_easy_term_and_primary_button(self):
