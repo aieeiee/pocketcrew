@@ -11,10 +11,10 @@ dashboard.html in Chromium with no stored login at desktop (1280x800) and
 phone (390x844):
 
   logged-out login card -> service intro at the top, easy terms (no
-  '주인 기기'), Tailscale reachability / approval-place guidance, separate
-  first-installer and code-participant next steps -> click "📱 연결 코드 받기"
-  -> 6-digit code, existing 3-step approval list and the next steps stay
-  visible -> no page errors, no horizontal overflow.
+  '주인 기기' / '주인 승인'), limited auto-login condition / approval-place
+  guidance, separate first-installer and code-participant next steps -> click
+  "📱 연결 코드 받기" -> 6-digit code, existing 3-step approval list and the
+  next steps stay visible -> no page errors, no horizontal overflow.
 """
 import json
 import os
@@ -41,12 +41,13 @@ TOKEN = "tok-ui-951-owner"
 SHOTS = os.environ.get("GW_TEST_SHOTS", "")
 
 INTRO = "PocketCrew — 내 AI 팀원의 할 일과 결정을 한곳에서 보는 공간이에요."
-TAILNET = ("사설망(Tailscale) 안에서는 자동으로 로그인돼요. 자동 로그인이 안 되면 "
-           "지금 이 주소가 사설망 주소인지, 서버를 관리하는 분에게 확인하세요.")
-APPROVE = ("코드는 이미 로그인된 내 기기나, 서버에서 사설망 주소로 연 화면의 "
+TAILNET = ("자동 로그인이 설정된 환경에서만 서버의 승인 화면을 이용할 수 있어요. "
+           "그 화면이 열리지 않으면 서버 관리자에게 승인 가능한 기기/접속 경로를 확인해 주세요.")
+APPROVE = ("코드는 이미 로그인된 내 기기나, 자동 로그인이 설정된 환경에서 연 승인 화면의 "
            "'내 결정 대기' 맨 위 승인 카드에서 승인해요.")
-FIRST_INSTALLER = ("처음 설치하셨다면, 서버가 있는 컴퓨터에서 사설망 주소로 이 화면을 먼저 여세요. "
-                   "자동으로 로그인된 그 화면에서 이 기기의 코드를 승인할 수 있어요.")
+FIRST_INSTALLER = ("처음 설치하셨다면, 자동 로그인이 설정된 환경에서 연 승인 화면이 있어야 "
+                   "이 기기의 코드를 승인할 수 있어요. 그런 화면이 없으면 서버 관리자에게 "
+                   "승인 가능한 기기나 접속 경로를 확인해 주세요.")
 PARTICIPANT = ("코드를 전달받으셨다면, 코드를 준 사람에게 승인 카드에서 승인해 달라고 하세요. "
                "승인되는 순간 이 화면이 자동으로 바뀌어요. 이 창은 닫지 마세요.")
 
@@ -175,16 +176,23 @@ class LoginCardUiTest(unittest.TestCase):
             return _norm(page.inner_text("#login-overlay .login-card"))
 
         text = card_text()
-        # 1) Service intro line at the top of the card.
+        # 1) Service intro line at the top of the card, exactly once.
         self.assertIn(INTRO, text)
+        self.assertEqual(text.count(INTRO), 1)
         self.assertLess(text.index("PocketCrew 로그인"), text.index(INTRO))
         self.assertLess(text.index(INTRO), text.index("아직 이 기기는 연결되지 않았어요"))
-        # 2) Easy term: no '주인 기기' anywhere on the login card.
+        # Single status line: unconnected appears once, no other state text.
+        self.assertEqual(text.count("아직 이 기기는 연결되지 않았어요"), 1)
+        self.assertNotIn("로그인이 만료됐어요", text)
+        # 2) Easy term: no '주인 기기' / '주인 승인' / '주인' on the login card.
         self.assertNotIn("주인 기기", text)
+        self.assertNotIn("주인 승인", text)
+        self.assertNotIn("주인", text)
         self.assertIn("📱 연결 코드 받기", text)
-        # 3) Tailscale reachability + approval place guidance.
+        # 3) Limited auto-login condition + approval place guidance (#970).
         self.assertIn(TAILNET, text)
         self.assertIn(APPROVE, text)
+        self.assertNotIn("사설망(Tailscale) 안에서는 자동으로 로그인", text)
         self.assertNotIn("VPN", text)
         # 4) Separate next steps for first installer / code participant.
         self.assertIn(FIRST_INSTALLER, text)
@@ -213,11 +221,13 @@ class LoginCardUiTest(unittest.TestCase):
         self.assertIn("승인되면 자동으로 로그인돼요", pair_text)
         self.assertIn("로그인된 기기가 없으면", pair_text)
         self.assertIn("서버 터미널", pair_text)
-        self.assertIn("사설망(Tailscale) 주소로 대시보드를 여세요", pair_text)
+        self.assertIn("사설망(Tailscale) 주소로 연 대시보드의 같은 승인 카드", pair_text)
+        self.assertIn("자동 로그인이 설정된 환경에서만 승인 화면이 열려요", pair_text)
         text_after = card_text()
         self.assertIn(FIRST_INSTALLER, text_after)
         self.assertIn(PARTICIPANT, text_after)
         self.assertNotIn("주인 기기", text_after)
+        self.assertEqual(text_after.count("아직 이 기기는 연결되지 않았어요"), 1)
         widths2 = page.evaluate(
             "() => ({doc: document.documentElement.scrollWidth,"
             " vw: window.innerWidth})")

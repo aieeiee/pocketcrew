@@ -1,13 +1,14 @@
 """Login first-screen copy for #951 (parent #940, spec #950 output #3348 §2).
 
 Pins the exact user-visible strings of the pre-login card so the wording
-approved by #950 cannot drift while #952 (state separation / path table) and
-#404 (post-login coachmark first step) reuse the same sentences:
+approved by #950 cannot drift while #952/#970 (state separation / path table)
+and #404 (post-login coachmark first step) reuse the same sentences:
 
 - one-line service intro at the top of the login card;
-- easy term: no more '주인 기기' on the login screen; primary button is
-  "📱 연결 코드 받기";
-- approval-place guidance and Tailscale reachability guidance;
+- easy term: no more '주인 기기' / '주인 승인' on the login screen; primary
+  button is "📱 연결 코드 받기";
+- approval-place guidance and the #970 limited auto-login condition (no
+  unconditional '사설망 안에서는 자동 로그인' claim);
 - separate next steps for a first installer (no signed-in device yet) and a
   participant who received a code from someone else;
 - the existing alt path in pairBoxHtml (open the dashboard on the server via
@@ -23,12 +24,13 @@ ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD = ROOT / "dashboard.html"
 
 INTRO = ("PocketCrew — 내 AI 팀원의 할 일과 결정을 한곳에서 보는 공간이에요.")
-TAILNET = ("사설망(Tailscale) 안에서는 자동으로 로그인돼요. 자동 로그인이 안 되면 "
-           "지금 이 주소가 사설망 주소인지, 서버를 관리하는 분에게 확인하세요.")
-APPROVE = ("코드는 이미 로그인된 내 기기나, 서버에서 사설망 주소로 연 화면의 "
+TAILNET = ("자동 로그인이 설정된 환경에서만 서버의 승인 화면을 이용할 수 있어요. "
+           "그 화면이 열리지 않으면 서버 관리자에게 승인 가능한 기기/접속 경로를 확인해 주세요.")
+APPROVE = ("코드는 이미 로그인된 내 기기나, 자동 로그인이 설정된 환경에서 연 승인 화면의 "
            "'내 결정 대기' 맨 위 승인 카드에서 승인해요.")
-FIRST_INSTALLER = ("처음 설치하셨다면, 서버가 있는 컴퓨터에서 사설망 주소로 이 화면을 먼저 여세요. "
-                   "자동으로 로그인된 그 화면에서 이 기기의 코드를 승인할 수 있어요.")
+FIRST_INSTALLER = ("처음 설치하셨다면, 자동 로그인이 설정된 환경에서 연 승인 화면이 있어야 "
+                   "이 기기의 코드를 승인할 수 있어요. 그런 화면이 없으면 서버 관리자에게 "
+                   "승인 가능한 기기나 접속 경로를 확인해 주세요.")
 PARTICIPANT = ("코드를 전달받으셨다면, 코드를 준 사람에게 승인 카드에서 승인해 달라고 하세요. "
                "승인되는 순간 이 화면이 자동으로 바뀌어요. 이 창은 닫지 마세요.")
 
@@ -84,13 +86,19 @@ class LoginCardCopyTest(unittest.TestCase):
         self.assertIn("📱 연결 코드 받기", txt)
         self.assertIn("<b>이미 로그인된 내 기기</b>", self.logged_out)
 
-    def test_approval_place_and_tailnet_reach_guidance_exact(self):
+    def test_approval_place_and_limited_auto_login_guidance_exact(self):
         txt = _text(self.logged_out)
         self.assertIn(TAILNET, txt)
         self.assertIn(APPROVE, txt)
+        # #970: no unconditional auto-login guarantee on the login screen.
+        self.assertNotIn("사설망(Tailscale) 안에서는 자동으로 로그인", self.src)
+        self.assertNotIn("자동으로 로그인된", self.logged_out)
+        self.assertNotIn("자동으로 로그인되니", self.pair_box)
         # Reachability guidance must not push VPN installs or workarounds.
         self.assertNotIn("VPN", self.src)
         self.assertNotIn("우회", self.logged_out)
+        # #970 item 2: '주인 승인' also uses the easy term.
+        self.assertNotIn("주인 승인", self.render_auth)
 
     def test_first_installer_and_participant_next_steps_are_separate(self):
         txt = _text(self.logged_out)
@@ -110,7 +118,9 @@ class LoginCardCopyTest(unittest.TestCase):
         txt = _text(self.pair_box)
         self.assertIn("로그인된 기기가 없으면", txt)
         self.assertIn("서버 터미널", txt)
-        self.assertIn("사설망(Tailscale) 주소로 대시보드를 여세요", txt)
+        self.assertIn("사설망(Tailscale) 주소로 연 대시보드의 같은 승인 카드", txt)
+        self.assertIn("자동 로그인이 설정된 환경에서만 승인 화면이 열려요", txt)
+        self.assertIn("승인 가능한 기기/접속 경로를 확인해 주세요", txt)
         self.assertIn("승인되는 순간 이 화면이 자동으로 로그인으로 바뀌어요", txt)
         # No invented signup / invite / contact links in the login card copy.
         for word in ("가입", "초대", "문의", "href=\"http"):
