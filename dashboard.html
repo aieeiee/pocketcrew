@@ -51,11 +51,13 @@ aside{width:228px;flex:0 0 228px;background:#101318;border-right:1px solid var(-
 .dot.on{background:var(--green);box-shadow:0 0 6px var(--green)}
 .dot.working{background:var(--blue);box-shadow:0 0 8px var(--blue);animation:pulse 1.2s infinite}
 .dot.blocked,.dot.error{background:var(--red);box-shadow:0 0 8px var(--red)}
+.dot.unknown{background:#fdd663;box-shadow:0 0 6px #fdd663}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:3px 11px;font-size:12px;font-weight:650;border:1px solid var(--line)}
 .pill.working{color:#8ab4f8;border-color:#233a5c;background:#131c2b}
 .pill.idle{color:#81c995;border-color:#1f4029;background:#122016}
 .pill.blocked,.pill.error{color:#f28b82;border-color:#4a2320;background:#221414}
+.pill.unknown{color:#fdd663;border-color:#5c4a12;background:#26200d}
 .pill.offline{color:var(--muted)}
 .pill.decision{color:#f9ab78;border-color:#4a2c14;background:#221610}
 .pill.warning{color:#fdd663;border-color:#5c4a12;background:#26200d}
@@ -1363,7 +1365,9 @@ function agentState(a){
   if(a.status==="working") return {key:"working",label:"일하는 중",icon:"🔵"};
   if(a.status==="blocked") return {key:"blocked",label:"막힘",icon:"🟠"};
   if(a.status==="error") return {key:"error",label:"오류",icon:"🔴"};
-  return {key:"idle",label:"대기 중",icon:"🟢"};
+  if(a.status==="idle") return {key:"idle",label:"대기 중",icon:"🟢"};
+  /* #885: an unknown status must never be disguised as green 대기 중 */
+  return {key:"unknown",label:"상태 미상",icon:"🟡"};
 }
 function relTime(iso){
   if(!iso) return "신호 없음";
@@ -3717,7 +3721,7 @@ function render(){
   const q=(document.getElementById("search").value||"").trim().toLowerCase();
   const shownAgents=agents.filter(a=>matches(q,a.id,a.name,a.role,a.department))
     .slice().sort((x,y)=>{
-      const rank=a=>(a.decision_waiting?-1:{working:0,blocked:1,error:1,idle:2,offline:3}[agentState(a).key]);
+      const rank=a=>(a.decision_waiting?-1:{working:0,blocked:1,error:1,unknown:2,idle:2,offline:3}[agentState(a).key]);
       return rank(x)-rank(y)||x.name.localeCompare(y.name)});
   document.getElementById("side-agents").innerHTML=shownAgents.map(a=>
     `<div class="side-agent" style="cursor:pointer" onclick="openAgentRoot('${a.id}')" title="조직도에서 보기"><span class="dot ${agentState(a).key}"></span>${agentIcon(a.id)} ${esc(dispName(a))}${a.decision_waiting?' <span class="clickable" title="눌러서 결정 대기 일감 목록 보기" onclick="event.stopPropagation();openAgentStateJobs(\''+a.id+'\',\'decision\')">🧭'+a.decision_waiting+"</span>":""}${isUnshared(a)?'<span class="warn" title="일하는 중인데 현재 일감이 없어요">⚠️ 일감 없음</span>':""}${["error","blocked","working"].includes(agentState(a).key)

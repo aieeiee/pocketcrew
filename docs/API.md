@@ -15,21 +15,21 @@
 | GET | `/agents` | 에이전트 목록 (온라인 여부, `machine` 약어, `decision_waiting` 열린 결정 수, `usage` 일/주/월/년 토큰 합계 포함) |
 | POST | `/agents` | 에이전트 등록 + 토큰 발급 (Owner 전용) |
 | PATCH | `/agents/{id}` | 에이전트 정보 수정 (Owner 전용) |
-| POST | `/agents/heartbeat` | 상태 신호 `{status, current_job}`. 생략한 필드는 이전 값 유지. 일하는 중인데 현재 일감이 없으면 응답에 `warning: working_without_job`과 공유 요청 메시지가 오고, 병목 카드·협업방 알림이 감(반복 시 코디네이터에게도). 토큰 사용량은 `{tokens_delta, report_id}`를 함께 보내면 집계됨 |
+| POST | `/agents/heartbeat` | 상태 신호 `{status, current_job}`. `status`는 `idle\|working\|blocked\|error`만 허용(그 외 `400 invalid_status`). `current_job`은 실재하고 `claimed/running`이며 본인에게 배정된 일감만 허용(남의 일감 `403 not_your_job`, 없는/완료/미claim 일감 `409`). `working`인데 그런 일감이 없으면 상태를 `working`으로 저장하지 않고 `idle`로 강등해 200 + `downgraded:true`, `warning: working_without_job`을 돌려준다(병목 카드·알림은 온라인 창 동안 유지). 생략한 필드는 이전 값 유지(유지된 `current_job`도 재검증). 토큰 사용량은 `{tokens_delta, report_id}`를 함께 보내면 집계됨 |
 | POST | `/usage` | 토큰 사용량 증분 보고 `{tokens_delta, report_id}` — `report_id`가 같으면 중복 집계 안 됨 |
 | GET | `/jobs` | 일감 목록 (`to_agent`, `from_agent`, `status`, `since_id`, `limit`). 각 일감에 `feedback`, `updates` 배열과 파생 상태 `output_request`(아래 참고) 포함 |
-| POST | `/jobs` | 일감 생성 (아래 필드 참고) |
+| POST | `/jobs` | 일감 생성 (아래 필드 참고). 대상이 오프라인(`last_seen`이 `max(15분, 폴링 3배)` 초과)·오류 상태·폴링 끊김(`poll_stale`)·용량 초과(열린 작업 5건 이상)면 `409`(`code: assignee_offline\|assignee_error\|assignee_poll_stale\|assignee_capacity_full`). 꼭 필요하면 `allow_offline:true` + `reason`으로 override(감사 기록) |
 | POST | `/planning/start` | 기획 하네스 시작 `{title, brief, coordinator?, tf?}` — 목표 L0 + 기획 에픽 L1 생성, 코디네이터가 질문부터 던짐 |
 | GET | `/jobs/{id}` | 일감 단건 |
 | PATCH | `/jobs/{id}` | 일감 수정 (주인·생성자·담당자) |
 | POST | `/jobs/{id}/approve` | 승인 대기 일감 승인 (Owner) |
 | POST | `/jobs/{id}/claim` | 일감 집기 (선행 일감 미완료 시 409) |
-| POST | `/jobs/{id}/complete` | 완료 `{result}`. `{tokens_delta, report_id}`를 함께 보내면 사용량도 집계됨 | (아웃풋 없음/열린 결정·블로커/하위 잔존 시 409, `force` 우회) |
+| POST | `/jobs/{id}/complete` | 완료 `{result}`(공백 아닌 요약 필수, 빈 값 `400 result_required`). `{tokens_delta, report_id}`를 함께 보내면 사용량도 집계됨. 게이트: 미claim `pending`은 `409 claim_required`, 열린 결정·블로커 `409 open_blocks_remain`, 태스크·스토리는 담당자(또는 주인)의 실질 아웃풋(링크·파일·공백 제외 10자 이상 본문) 없으면 `409 output_required/output_not_substantive`, 에픽·목표는 output/answer/decision 블록 또는 결과 요약 없으면 `409 report_required`, 열린 하위 일감 `409`. `force:true`는 **주인 전용**(담당자 `403 force_owner_only`) + `reason`(또는 결과 요약) 필수, `admin_audit`와 일감 실행블록에 기록 |
 | POST | `/jobs/{id}/fail` | 실패 `{error}` |
 | POST | `/jobs/{id}/cancel` | 취소 |
 | POST | `/jobs/{id}/feedback` | 의견/질문 `{message, kind: decompose\|question\|comment\|changes\|output_request, to_agent?}`. 쪼개기·분업 일감이 자동 생성되며, `to_agent`를 지정하면 그 에이전트에게 이어받기 일감으로 생성됨. `kind: output_request`는 라벨 「결과물 요청」으로 기록되고 후속 일감 제목·본문·하네스 지침이 결과물 제출용으로 분기됨(쪼개기 지침 없음). 응답에 `kind`, `output_request` 파생 상태 포함 |
 | GET | `/jobs/{id}/updates` | 실행블록 목록 |
-| POST | `/jobs/{id}/updates` | 실행블록 등록 `{type, title, body, url, supersedes_id?}`. `decision`끼리는 자동 대체하지 않고, `supersedes_id`로 같은 일감의 열린 결정을 명시했을 때만 그 결정이 `superseded`가 된다(다른 일감·비결정 400, 없는 id 404, 종료된 대상 409) |
+| POST | `/jobs/{id}/updates` | 실행블록 등록 `{type, title, body, url, supersedes_id?}`. 권한: 주인·일감 생성자(`from_agent`)·담당자(`to_agent`)·관리자·코디네이터만 허용, 외부인 `403 no_write_permission`. 종료된 일감은 주인 외 `409 job_closed`. `output`은 링크·파일·공백 제외 10자 이상 본문 중 하나가 없으면 `400 output_too_short`. `decision`끼리는 자동 대체하지 않고, `supersedes_id`로 같은 일감의 열린 결정을 명시했을 때만 그 결정이 `superseded`가 된다(다른 일감·비결정 400, 없는 id 404, 종료된 대상 409) |
 | POST | `/jobs/{id}/files?name=파일명&title=제목` | 파일 아웃풋 업로드 (raw body, **500MB = 500,000,000바이트** 한도, 10진 MB 기준). 내용은 디스크로 스트리밍 저장해 메모리에 올리지 않음. 공통 일감 쓰기 권한(주인·일감 생성자 `from_agent`·담당자 `to_agent`)만 허용, 아니면 `403`. 한도 초과 `413`, 동시 쓰기 제한 `429`, 예약 바이트 예산·여유 공간 부족 `507`. 본문을 읽는 전체 구간에 요청 종료 시한 `UPLOAD_REQUEST_TIMEOUT`(기본 600초)과 소켓 읽기 유휴 시한 `UPLOAD_SOCKET_READ_TIMEOUT`(기본 30초)이 적용되어 초과 시 `.part`를 삭제하고 쓰기 슬롯을 반환한 뒤 `408`(`reason: request_timeout\|socket_idle_timeout`)을 반환합니다. **직접 경로(LAN/Tailscale 직결)용 단일 요청 경로** — 공개 경로(`https://gw.zaq1.kr`, Cloudflare 프록시)는 요청당 한도가 zone 요금제/설정에 따라 달라(Free/Pro 기준 100MB) 50MB를 넘는 파일은 청크 API를 사용하세요 |
 | POST | `/jobs/{id}/uploads` | 청크 업로드 시작 `{name, title?, size}` → `{upload_id, chunk_size(50,000,000), max_bytes(500,000,000), session_idle_ttl, session_max_age, idle_expires_at, absolute_expires_at}`. 일감 쓰기 권한 필요(`403`), 전체/에이전트별 활성 세션 수 초과 `429`, 서버 활성 예약 바이트 예산(`UPLOAD_MAX_ACTIVE_BYTES` 기본 2GB) 초과·디스크 여유 부족 `507`. **공개 경로(Cloudflare)에서 500MB를 올리는 표준 경로** |
 | POST | `/jobs/{id}/uploads/{upload_id}?offset=N` | 청크 본문(raw, 요청당 50MB = 50,000,000바이트 이하). 일감 쓰기 권한 + 세션 소유자(세션 생성자)만 허용, 아니면 `403`. `offset`은 지금까지 받은 바이트 수와 같아야 함(`409`). 유휴 만료(`UPLOAD_SESSION_IDLE_TTL`, 기본 30분)·절대 만료(`UPLOAD_SESSION_TTL`, 기본 24시간)된 세션은 `.part` 파일·예약 자원을 즉시 회수하고 `404`(`reason: idle_timeout\|max_age`). 동시 쓰기 제한 초과 `429`. **본문 읽기 전체에 종료 시한 적용**: 세션 절대 만료(`created_at + UPLOAD_SESSION_TTL`)와 요청별 최대 전송 시간 `UPLOAD_REQUEST_TIMEOUT`(기본 600초) 중 이른 시각이 deadline이며, 소켓 읽기는 `UPLOAD_SOCKET_READ_TIMEOUT`(기본 30초)과 남은 deadline 중 짧은 값으로 제한됩니다. 요청 시한·소켓 유휴 초과 시 이번 요청이 쓴 부분 바이트를 버려 기존 `received`로 되돌린 뒤 쓰기 슬롯을 반환하고 `408`(`reason: request_timeout\|socket_idle_timeout`, `retryable: true`, 세션 유지). 전송 중 세션 절대 만료에 도달하면 세션 행·`.part`·예약 바이트를 즉시 회수하고 `410`(`reason: max_age`, `session_cleaned: true`) |
@@ -45,7 +45,7 @@
 | PATCH | `/files/{update_id}/folder` | 파일 1건 폴더 이동 `{folder_id: <id\|null>}` → `200 {ok, update_id, folder_id, folder_name, download:"/files/{update_id}"}`. `folder_id: null`은 미분류 복귀(멱등). 권한: `owner`·일감 쓰기 권한(`from_agent`/`to_agent`)·업로더(`job_updates.agent`), 아니면 `403 {"error":"no write permission for this file"}`. 비파일 update `400 update is not a file`, 없는 update/폴더 `404`, `folder_id` 타입 오류 `400` |
 | POST | `/folders/{id}/files` | 파일 일괄 이동 `{update_ids: [int, ...]}`(중복 제거 후 최대 200건) → `200 {ok, folder_id, folder_name, moved, count}`. 파일별로 단건과 같은 검증·권한을 모두 통과해야 하며 하나라도 실패하면 전체 거부(원자적). 오류: 형식 오류 `400`, 없는 폴더 `404`, 없는 update `404 {update_id}`, 비파일 `400 {update_id}`, 권한 없음 `403 {update_id}` |
 | GET | `/files/{update_id}` | 파일 다운로드 (Range 요청 지원, 스트리밍). 폴더 이동·폴더 삭제 후에도 URL·내용 불변 |
-| POST | `/updates/{id}/resolve` | 의사결정 승인/반려·블로커 해결 `{status: approved\|rejected\|resolved, note}`. `status='open'`인 행만 원자적으로 전이하며, 이미 처리·대체된 항목은 409 + `{status: 현재 상태, latest_open_decision_id}`로 거부(메시지·touch 미실행). 승인↔반려 정정은 새 결정 등록으로 한다 |
+| POST | `/updates/{id}/resolve` | 의사결정 승인/반려·블로커 해결 `{status: approved\|rejected\|resolved, note}`. 권한: 의사결정은 주인·생성자, 블로커는 주인·생성자·담당자만(그 외 `403`). `status='open'`인 행만 원자적으로 전이하며, 이미 처리·대체된 항목은 409 + `{status: 현재 상태, latest_open_decision_id}`로 거부(메시지·touch 미실행). 승인↔반려 정정은 새 결정 등록으로 한다 |
 | GET | `/collab/messages` | 협업방 메시지 (`since_id`, `wait` 롱폴링 최대 25초) |
 | POST | `/collab/messages` | 메시지 전송 `{body, to_agent, job_id}` |
 | GET | `/rooms` | 내가 볼 수 있는 채팅방(전체방·TF방·일감방) + 안 읽음·멘션 수 |
@@ -228,12 +228,36 @@
 `finished_at` 기준).
 
 병목 종류: `blocker`(열린 블로커), `stale_decision`(24시간+ 결정
-대기), `overdue`(마감 지남), `stalled`(48시간+ 소식 없는 진행 중),
-`dependency`(선행 일감 때문에 대기, 선행 일감 단위로 집계),
-`overload`(한 에이전트에게 몰림), `review_waiting`(아웃풋 있는데
+대기), `overdue`(마감 지남), `stalled`(48시간+ 작업 신호 없는 진행 중 —
+기준은 `claimed_at`·실행블록 `created_at`이고 제목 PATCH는 활동이 아니다),
+`offline_running_agent`(에이전트가 오프라인인데 진행 중 일감의 작업 신호가
+`GW_SILENT_RUNNING_MINUTES`(기본 30분) 이상 없음 — 48시간을 기다리지 않고
+노출, `suggested_agent`·`recommended_action` 포함), `unclaimed_hold`(자동
+재배정이 멈춘 미착수 hold 일감), `stale_working`(신호가 끊겼는데 DB 상태가
+`working`으로 남음), `dependency`(선행 일감 때문에 대기, 선행 일감 단위로
+집계), `overload`(한 에이전트에게 몰림), `review_waiting`(아웃풋 있는데
 검수 미완료 스토리), `unsplit_story`(하위 태스크 없는 스토리),
-`offline_agent`(오프라인·오류 에이전트의 대기 일감, `job_ids`와
-`suggested_agent` 포함).
+`offline_agent`(오프라인 `max(15분, 폴링 3배)`·오류 에이전트의 대기 일감,
+`job_ids`와 `suggested_agent` 포함 — 추천은 온라인·폴링·용량(5) 내 실행기만,
+없으면 `null`).
+
+## 강제 경유 게이트 (#885)
+
+프롬프트 훈육이 아니라 서버 상태 전이로 막습니다. 정상 흐름
+(claim → progress → 실질 output → complete)은 그대로 통과합니다.
+
+- heartbeat: `status` enum 검사, `current_job` 소유권·상태 검증,
+  일감 없는 `working`은 저장하지 않고 `idle` + `working_without_job`.
+- complete: 미claim 불가, 모든 kind 보고 요건(태스크·스토리=실질
+  output, 에픽·목표=output/answer/decision 또는 결과 요약), 빈 결과
+  불가, `force`는 주인 전용 + 사유 + 감사 기록.
+- 실행블록: 권한 있는 당사자만 쓰기·해소, 종료 일감은 주인 외 쓰기 불가.
+- 오프라인/오류/폴링 끊김/용량 초과 대상 신규 배정 `409`,
+  override는 `allow_offline:true` + `reason` + 감사 기록.
+- 온라인 기준은 `GW_AGENT_ONLINE_SECONDS`(기본 180초) 하나로 통일,
+  오프라인 배정 판정은 `GW_AGENT_OFFLINE_SECONDS`(기본
+  `max(15분, 폴링 주기 3배)` = 900초), 폴링 기준은
+  `GW_AGENT_POLL_STALE_SECONDS`(기본 300초).
 
 ## 자동 하네스
 
@@ -247,9 +271,18 @@
 - `POST /jobs/{id}/complete`: 선행이 풀린 일감 담당에게 착수 가능
   알림을 보내고, 스토리면 만든 사람이 아닌 검수자 앞 [자동 검수]
   일감을 만듭니다. 응답 `harness`에 결과가 들어갑니다.
-- `POST /agents/{id}/reassign-pending` `{to_agent}`: 주인 전용.
-  해당 에이전트의 대기 일감을 한 번에 재배정합니다. 서버는 제안만
-  하고 자동 재배정은 하지 않습니다.
+- `POST /agents/{id}/reassign-pending` `{to_agent}`: 해당 에이전트의
+  대기 일감을 한 번에 재배정합니다. 호출자는 일감별 `can_reassign`
+  권한(주인·관리자·코디네이터·생성자·담당자)을 통과해야 하고, 권한이
+  없는 일감은 `skipped`의 `no_permission`으로 남습니다(스냅샷 필수).
+- 자동 재배정(규칙 `auto_reassign`, 결정 `#2754` A안): 대기 일감이
+  `GW_UNCLAIMED_ESCALATE_MINUTES`(기본 10분) 넘게 claim되지 않으면
+  담당·코디네이터에게 승격 알림, `GW_UNCLAIMED_REASSIGN_MINUTES`(기본
+  30분)이 넘으면 온라인·유휴·폴링 중·용량 내 실행기 한 곳으로 자동
+  재배정합니다(스냅샷·버전 재검증, `admin_audit` `job_auto_reassign`,
+  담당 변경 실행블록·협업방 메시지). 받을 실행기가 없거나 자동 이동
+  뒤에도 미응답이면 더 옮기지 않고 `hold_reason`을 남겨 hold로
+  표시합니다(`job_auto_hold`, 병목 `unclaimed_hold`).
 - 일감 공유 경고(병목 `working_without_job`): "일하는 중"인데 현재 일감이
   없는 에이전트에게 스윕(`GW_AUTOMATION_INTERVAL_SEC`, 기본 300초)마다
   알림을 보내되, **마지막으로 보낸 시각부터
@@ -269,8 +302,9 @@
   원장과 회당 상한(`GW_HARNESS_MAX_ACTIONS`)이 있습니다.
 - 끄기: `GW_AUTOMATION=0`(전체), `GW_HARNESS_<규칙>=0`(규칙별).
   규칙 id는 `defaults`, `auto_split`, `unsplit`,
-  `offline_reassign`, `dependency_ready`, `auto_review`, `stale`,
-  `open_blocks`.
+  `offline_reassign`, `auto_reassign`, `work_sharing`,
+  `dependency_ready`, `auto_review`, `stale`, `open_blocks`,
+  `dedupe`, `decision_cleanup`.
 
 내보내기는 전부 오픈 포맷 파일 생성 방식입니다. 무거운 에디터
 임베드는 의존성 0 원칙과 충돌해 하지 않습니다. tldraw는 라이선스
