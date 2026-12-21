@@ -244,8 +244,14 @@ input,select,textarea,button{font:inherit}
   box-shadow:0 18px 60px rgba(0,0,0,.45)}
 .login-card h1{font-size:20px;color:var(--text);margin:0 0 6px}
 .login-card .sub{color:var(--muted)}
+.login-intro{font-size:14px;color:var(--text);line-height:1.55;margin:0 0 12px}
 .login-card input{width:100%;background:var(--panel2);border:1px solid var(--line);
   color:var(--text);border-radius:8px;padding:9px 10px;font-size:13px}
+.login-next{margin:12px 0 0;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:10px;line-height:1.6;text-align:left}
+.login-next p{margin:0 0 8px}
+.login-next p:last-child{margin-bottom:0}
+.login-next b{color:var(--text)}
 .login-steps{margin:10px 0 0;padding-left:18px;line-height:1.65;text-align:left}
 .login-steps b{color:var(--text)}
 .btn{background:var(--accent);border:0;color:#fff;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
@@ -1405,12 +1411,15 @@ function renderAuth(){
        <a href="#" onclick="logout();return false" style="color:var(--muted)">로그아웃</a>`
     : `${authNotice?`<div class="sub" style="margin-bottom:7px;color:#fdd663">${esc(authNotice)}</div>`:""}
       <div class="sub" style="margin-bottom:7px;line-height:1.5">
-        사설망(Tailscale) 안에서는 자동으로 로그인돼요.
-        밖에서 공개 주소로 접속했다면 연결 코드로 로그인하세요.
-        코드는 <b>이미 로그인된 기기</b>나 <b>서버(사설망 주소로 연 대시보드)</b>의
-        ‘내 결정 대기’ 맨 위 승인 카드에서 승인하면 돼요.</div>
-      <button class="btn small" style="width:100%;margin-bottom:7px" onclick="startPairing()">📱 주인 기기 연결 코드 받기</button>
+        사설망(Tailscale) 안에서는 자동으로 로그인돼요. 자동 로그인이 안 되면 지금 이 주소가 사설망 주소인지, 서버를 관리하는 분에게 확인하세요.</div>
+      <div class="sub" style="margin-bottom:7px;line-height:1.5">
+        코드는 <b>이미 로그인된 내 기기</b>나, 서버에서 사설망 주소로 연 화면의 '내 결정 대기' 맨 위 승인 카드에서 승인해요.</div>
+      <button class="btn small" style="width:100%;margin-bottom:7px" onclick="startPairing()">📱 연결 코드 받기</button>
       <div id="pairbox"></div>
+      <div class="login-next">
+        <p><b>처음 설치하셨다면,</b> 서버가 있는 컴퓨터에서 사설망 주소로 이 화면을 먼저 여세요. 자동으로 로그인된 그 화면에서 이 기기의 코드를 승인할 수 있어요.</p>
+        <p><b>코드를 전달받으셨다면,</b> 코드를 준 사람에게 승인 카드에서 승인해 달라고 하세요. 승인되는 순간 이 화면이 자동으로 바뀌어요. 이 창은 닫지 마세요.</p>
+      </div>
       <div class="sub" style="margin:9px 0 5px">에이전트라면 이름만으로 연결할 수 있어요. 주인 승인 후 전용 토큰이 발급돼요.</div>
       <input id="agent-name" placeholder="에이전트 이름 (예: 리서처)" style="margin-bottom:7px"
         onkeydown="if(event.key==='Enter')startAgentPairing()">
@@ -1430,6 +1439,7 @@ function renderAuth(){
     overlay.dataset.notice=authNotice||"";
     overlay.innerHTML=`<div class="login-card">
       <h1>🤖 PocketCrew 로그인</h1>
+      <div class="login-intro">PocketCrew — 내 AI 팀원의 할 일과 결정을 한곳에서 보는 공간이에요.</div>
       <div class="sub" style="margin-bottom:14px;line-height:1.55">아직 이 기기는 연결되지 않았어요.
       아래에서 연결 코드를 받고, 승인하면 자동으로 로그인돼요.</div>
       ${authHtml}</div>`;
