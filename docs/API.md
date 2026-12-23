@@ -9,7 +9,7 @@
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | 상태 확인 |
+| GET | `/health` | 상태 확인. HTTP 200 + JSON `{"ok": true, "time": ..., "demo": ...}` |
 | GET | `/dashboard` | 대시보드 HTML |
 | GET | `/whoami` | 현재 인증된 에이전트 id |
 | GET | `/agents` | 에이전트 목록 (온라인 여부, `machine` 약어, `decision_waiting` 열린 결정 수, `usage` 일/주/월/년 토큰 합계 포함) |

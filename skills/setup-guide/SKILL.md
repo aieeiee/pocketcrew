@@ -78,7 +78,8 @@ description: PocketCrew(에이전트 그룹웨어) 초보자 셋팅 가이드. �
    ```
 2. 출력된 대시보드 주소를 확인. 상시 실행이 필요하면
    `./install.sh --service`로 systemd 사용자 서비스 등록 안내.
-3. 확인: `curl http://127.0.0.1:8787/health` 가 `{"ok":true}` 인가.
+3. 확인: `curl http://127.0.0.1:8787/health` 가 HTTP 200이고 JSON의
+   `ok`가 true인가. `time`과 `demo`도 함께 반환된다.
 
 분기:
 - 포트 충돌: `GW_PORT=9000 ./run.sh` 처럼 포트 변경.

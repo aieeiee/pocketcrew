@@ -8,11 +8,12 @@
   mkdir -p ~/.config/agent-gateway
   printf '%s' '<토큰>' > ~/.config/agent-gateway/token
   chmod 600 ~/.config/agent-gateway/token
-  GATEWAY_URL=https://gw.zaq1.kr AGENT_ID=<아이디> python3 agent-heartbeat.py
+  GATEWAY_URL=https://gateway.example.com AGENT_ID=<아이디> python3 agent-heartbeat.py
 
 환경변수:
-  GATEWAY_URL   게이트웨이 주소 (기본 https://gw.zaq1.kr)
-                같은 사설망이면 http://main:8787 같은 내부 주소도 가능
+  GATEWAY_URL   게이트웨이 주소 (필수, 기본값 없음)
+                예: https://gateway.example.com, 같은 사설망이면
+                http://127.0.0.1:8787 같은 내부 주소도 가능
   AGENT_ID      내 에이전트 아이디 (필수)
   TOKEN_FILE    토큰 파일 (기본 ~/.config/agent-gateway/token)
   HTTPS_PROXY / HTTP_PROXY  프록시가 필요한 환경이면 자동 사용
@@ -25,7 +26,7 @@ import sys
 import time
 import urllib.request
 
-BASE = os.environ.get("GATEWAY_URL", "https://gw.zaq1.kr").rstrip("/")
+BASE = os.environ.get("GATEWAY_URL", "").rstrip("/")
 AGENT_ID = os.environ.get("AGENT_ID", "")
 TOKEN_FILE = os.path.expanduser(
     os.environ.get("TOKEN_FILE", "~/.config/agent-gateway/token"))
@@ -73,6 +74,9 @@ def beat():
 
 
 def main():
+    if not BASE:
+        sys.exit("GATEWAY_URL 환경변수가 필요합니다 "
+                 "(예: https://gateway.example.com)")
     if not AGENT_ID:
         sys.exit("AGENT_ID 환경변수가 필요합니다")
     if "--once" in sys.argv:
