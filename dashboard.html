@@ -4380,6 +4380,9 @@ if("serviceWorker" in navigator){let swReloaded=false;
 .chat-empty,.chat-loading,.chat-error{padding:18px;color:var(--muted);font-size:13px}
 .chat-error{color:#ff8a80}
 .chat-promote-box{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:6px 0;font-size:12px}
+  .chat-promote-chips{display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+  .chat-promote-chip{min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel2);color:var(--text);font-size:12px;cursor:pointer}
+  .chat-promote-chip:disabled{opacity:.45;cursor:default}
 .chat-promote-box textarea{width:100%;box-sizing:border-box;margin-top:6px;resize:vertical}
 .chat-pb-title{font-weight:700;font-size:13px;margin-bottom:4px}
 .chat-pb-row{display:flex;gap:6px;flex-wrap:wrap}
@@ -4578,7 +4581,10 @@ if("serviceWorker" in navigator){let swReloaded=false;
       (m.reply_to ? `<span class="sub"> ↳ #${m.reply_to}</span>` : "") +
       `<span class="spacer"></span>` +
       (m.promoted_to ? `<span class="sub">📎 일감 블록 #${m.promoted_to}</span>` :
-        (cur && cur.kind === "job" ? `<button class="btn ghost small" onclick="chatPromote(${m.id})" title="이 메시지를 일감의 실행블록으로 올려 기록에 남기기">일감 블록으로</button>` : "")) +
+        (cur && cur.kind === "job" ? `<span class="chat-promote-chips" role="group" aria-label="메시지 원탭 승격">` +
+        [["decision","🧭 결정"],["blocker","⛔ 블로커"],["output","📦 산출물"],["progress","📈 진행"]].map(([t,l]) =>
+          `<button class="chat-promote-chip" data-promote-chip="${m.id}" onclick="chatPromoteQuick(${m.id},'${t}')" title="한 번 눌러 ${l} 블록으로 승격 (제목은 메시지 첫 80자)">${l}</button>`).join("") +
+        `<button class="chat-promote-chip" onclick="chatPromote(${m.id})" title="제목·설명을 직접 써서 승격">상세…</button></span>` : "")) +
       `</div>` +
       `<div class="chat-body">${renderBody(m)}</div><div class="chat-promote-box hidden" id="chat-p-${m.id}"></div></div>`;
   }
@@ -4684,6 +4690,16 @@ if("serviceWorker" in navigator){let swReloaded=false;
       `<div class="sub">일감의 실행블록 규칙 그대로 올라가요 — 결정 요청·블로커는 주인에게 알림이 갑니다.</div>`;
     box.classList.remove("hidden");
   }
+  function chatPromoteQuick(mid, type) {
+    // 원탭 승격(#895): 유형 칩 한 번으로 기존 promote API 호출. 제목·설명은 서버 기본값(메시지 첫 80자).
+    const chips = document.querySelectorAll(`[data-promote-chip="${mid}"]`);
+    chips.forEach((c) => { c.disabled = true; });
+    api(`/rooms/${chat.id}/messages/${mid}/promote`, "POST", { type, title: "", body: "" }).then((r) => {
+      toast(`일감 블록 #${r.update_id}으로 올렸어요`);
+      const m = chat.msgs.find((x) => x.id === mid); if (m) m.promoted_to = r.update_id;
+      renderMain(roomOf(chat.id));
+    }).catch((e) => { toast("올리지 못했어요: " + (e.message || "")); chips.forEach((c) => { c.disabled = false; }); });
+  }
   function chatPromoteGo(mid) {
     const type = document.getElementById("chat-p-type-" + mid).value, title = document.getElementById("chat-p-title-" + mid).value, note = document.getElementById("chat-p-note-" + mid).value;
     const go = document.getElementById("chat-p-go-" + mid); go.disabled = true;
@@ -4695,7 +4711,7 @@ if("serviceWorker" in navigator){let swReloaded=false;
   }
 
   window.chatSelect = select; window.chatSend = chatSend; window.chatKey = chatKey; window.chatType = chatType; window.chatHidePicker = chatHidePicker; window.chatPick = chatPick;
-  window.chatMembers = chatMembers; window.chatInvite = chatInvite; window.chatLeave = chatLeave; window.chatSetNotify = chatSetNotify; window.chatOpenJob = chatOpenJob; window.chatPromote = chatPromote; window.chatPromoteGo = chatPromoteGo;
+  window.chatMembers = chatMembers; window.chatInvite = chatInvite; window.chatLeave = chatLeave; window.chatSetNotify = chatSetNotify; window.chatOpenJob = chatOpenJob; window.chatPromote = chatPromote; window.chatPromoteGo = chatPromoteGo; window.chatPromoteQuick = chatPromoteQuick;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
 </script>
