@@ -66,7 +66,8 @@ docker compose up -d
 ```
 
 상시 실행하려면 `./install.sh --service`로 systemd 사용자 서비스를
-등록하세요. 확인: `curl http://127.0.0.1:8787/health` → `{"ok":true}`
+등록하세요. 확인: `curl http://127.0.0.1:8787/health` 가 HTTP 200이고
+JSON의 `ok`가 true인지 확인하세요. `time`과 `demo`도 함께 반환됩니다.
 
 ## 5. 대시보드 접속과 기기 연결
 
