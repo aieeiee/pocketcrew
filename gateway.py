@@ -884,7 +884,10 @@ def init_db():
                          ("acceptance", "TEXT"), ("blocked_by", "TEXT"),
                          ("tf", "TEXT"), ("due_date", "TEXT"),
                          ("source_job_id", "INTEGER"),
-                         ("version", "INTEGER NOT NULL DEFAULT 1")):
+                         ("version", "INTEGER NOT NULL DEFAULT 1"),
+                         # #885/#2754: auto-reassign stopped for this job
+                         # (unresponsive executor / no eligible target).
+                         ("hold_reason", "TEXT")):
             if col not in job_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
         # #804/#803: file vault folders. Logical grouping only -- existing
@@ -930,6 +933,13 @@ def init_db():
         if "is_admin" not in cols:
             conn.execute("ALTER TABLE agents ADD COLUMN"
                          " is_admin INTEGER NOT NULL DEFAULT 0")
+        if "working_without_job_at" not in cols:
+            # #885: when a working heartbeat has no live owned current_job
+            # the status is stored as idle (never working); this marker
+            # keeps the working_without_job warning/card alive for the
+            # online window so the rule is still surfaced.
+            conn.execute("ALTER TABLE agents ADD COLUMN"
+                         " working_without_job_at TEXT")
         pcols = {r[1] for r in conn.execute("PRAGMA table_info(pairings)")}
         for col, ddl in (("requested_by", "TEXT"),
                          ("requested_at", "REAL"),
@@ -974,7 +984,11 @@ def touch_agent(agent_id, status=None, current_job="keep", activity=None):
                     "UPDATE agents SET last_poll_at=? WHERE id=?",
                     (now_iso(), agent_id))
             if (agent_id != "owner" and status is None
-                    and not activity.startswith("GET ")):
+                    and not activity.startswith("GET ")
+                    # #885: heartbeat sets status itself (and validates
+                    # it); don't let a rejected heartbeat auto-flip to
+                    # working before the gate runs.
+                    and not activity.startswith("POST /agents/heartbeat")):
                 conn.execute(
                     "UPDATE agents SET status='working'"
                     " WHERE id=? AND status='idle'", (agent_id,))
@@ -983,15 +997,18 @@ def touch_agent(agent_id, status=None, current_job="keep", activity=None):
                 conn.execute("UPDATE agents SET last_seen=? WHERE id=?",
                              (now_iso(), agent_id))
         elif current_job == "keep":
-            conn.execute("UPDATE agents SET last_seen=?, status=? WHERE id=?",
+            conn.execute("UPDATE agents SET last_seen=?, status=?,"
+                         " working_without_job_at=NULL WHERE id=?",
                          (now_iso(), status, agent_id))
         elif status is None:
             conn.execute(
-                "UPDATE agents SET last_seen=?, current_job=? WHERE id=?",
+                "UPDATE agents SET last_seen=?, current_job=?,"
+                " working_without_job_at=NULL WHERE id=?",
                 (now_iso(), current_job, agent_id))
         else:
             conn.execute(
-                "UPDATE agents SET last_seen=?, status=?, current_job=? WHERE id=?",
+                "UPDATE agents SET last_seen=?, status=?, current_job=?,"
+                " working_without_job_at=NULL WHERE id=?",
                 (now_iso(), status, current_job, agent_id))
 
 
@@ -1270,6 +1287,22 @@ def _env_num(name, default):
         return float(default)
 
 
+# --- #885 force-route gates: unified presence / activity windows ---------
+# One source of truth for "online" across /agents, working_without_job,
+# insights and reassign candidates (was 180s on /agents but 90s on
+# working_without_job / offline_reassign). "Offline" for assignment and
+# auto-reassignment follows decision #3069's draft max(15 min, 3 x poll);
+# poll_stale keeps its own 300s polling criterion.
+AGENT_STATUSES = ("idle", "working", "blocked", "error")
+AGENT_ONLINE_SECONDS = _env_num("GW_AGENT_ONLINE_SECONDS", 180)
+AGENT_POLL_STALE_SECONDS = _env_num("GW_AGENT_POLL_STALE_SECONDS", 300)
+AGENT_OFFLINE_SECONDS = max(_env_num("GW_AGENT_OFFLINE_SECONDS", 900),
+                            3 * AGENT_POLL_STALE_SECONDS)
+SILENT_RUNNING_MINUTES = _env_num("GW_SILENT_RUNNING_MINUTES", 30)
+OUTPUT_MIN_CHARS = int(_env_num("GW_OUTPUT_MIN_CHARS", 10))
+AUTO_REASSIGN_MAX_HOPS = int(_env_num("GW_AUTO_REASSIGN_MAX_HOPS", 1))
+
+
 HARNESS_RULES = [
     ("defaults", "생성 시 기본값 자동 채우기",
      "스프린트·마감(부모 상속)·TF·태스크 검수기준이 비어 있으면 서버가 "
@@ -1284,8 +1317,15 @@ HARNESS_RULES = [
      "안 쪼개지면 코디네이터 앞으로 쪼개기 일감이 자동 생성돼요."),
     ("offline_reassign", "오프라인·오류 에이전트 재배정 제안",
      "오프라인이거나 오류 상태인 에이전트에게 대기 일감이 쌓이면 "
-     "병목 카드에 재배정 제안이 떠요. 자동 재배정은 하지 않고 "
-     "주인이 한 번 눌러야 옮겨져요."),
+     "병목 카드에 재배정 제안이 떠요. 추천 대상은 온라인·용량 내 "
+     "실행기만 고르고 없으면 비워 둬요. 자동 재배정은 auto_reassign "
+     "규칙(결정 #2754 A안)이 맡아요."),
+    ("auto_reassign", "미착수 승격·자동 재배정·무응답 hold (#2754 A안)",
+     "대기 일감이 10분 넘게 claim되지 않으면 담당·코디네이터에게 "
+     "승격 알림을 보내요. 30분이 넘으면 온라인·유휴·용량 내 실행기 "
+     "한 곳으로 자동 재배정하고 감사 기록과 통지를 남겨요. 받을 "
+     "실행기가 없거나 한 번 옮긴 뒤에도 미응답이면 더 옮기지 않고 "
+     "hold로 표시해요."),
     ("work_sharing", "일감 없이 일하는 중 경고·알림",
      "일하는 중(working)인데 현재 일감(current_job)이 없으면 "
      "병목 카드에 \"일감 없이 일하는 중\"으로 뜨고, 담당에게 "
@@ -1333,6 +1373,11 @@ def harness_config():
         "open_block_hours": _env_num("GW_OPEN_BLOCK_HOURS", 24),
         "work_sharing_cooldown_hours": _env_num(
             "GW_WORK_SHARING_COOLDOWN_HOURS", 6),
+        "unclaimed_escalate_minutes": _env_num(
+            "GW_UNCLAIMED_ESCALATE_MINUTES", 10),
+        "unclaimed_reassign_minutes": _env_num(
+            "GW_UNCLAIMED_REASSIGN_MINUTES", 30),
+        "auto_reassign_max_hops": AUTO_REASSIGN_MAX_HOPS,
         "max_actions": int(_env_num("GW_HARNESS_MAX_ACTIONS", 30)),
         # #542 묶음 요약: 에스컬레이션은 상위 N건+나머지 건수 1건으로,
         # 건별 재알림은 상한 도달 후 묶음 요약에만 남긴다.
@@ -1628,18 +1673,23 @@ def ready_queue(jobs, agents, updates=None, limit=50, agent_filter=None):
         return chain
 
     def suggest(job):
+        # #885/#2754: only online, polling executors inside capacity.
+        # No offline / overloaded fallback — an empty suggestion is honest.
+        now_ts = datetime.now(timezone.utc).timestamp()
+        pending_w, running_w, total_w = _work_load(jobs)
+        eligible = {a["id"]: a for a in eligible_reassign_targets(
+            jobs, agents, now_ts)}
         tf = (job.get("tf") or "").strip()
         hay = " ".join(str(job.get(k) or "") for k in
                        ("tf", "title", "body")).lower()
         cands = []
-        for a in agents:
+        for aid, a in eligible.items():
             if not can_work_row(a):
                 continue
-            free = max(0, READY_QUEUE_CAPACITY - running.get(a["id"], 0))
+            free = max(0, READY_QUEUE_CAPACITY - total_w.get(aid, 0))
             if free <= 0:
                 continue
-            seen = _parse_ts(a.get("last_seen"))
-            online = bool(seen and seen.timestamp() > time.time() - 180)
+            online = True
             role_score, reasons = 0, []
             if tf and (a.get("tf") or "").strip() == tf:
                 role_score += 5; reasons.append(f"TF 일치({tf})")
@@ -1656,21 +1706,19 @@ def ready_queue(jobs, agents, updates=None, limit=50, agent_filter=None):
                 reasons.append("역할 키워드 " + ", ".join(hits))
             if a["id"] == job["to_agent"]:
                 role_score += 2; reasons.append("현재 담당")
-            score = (role_score * 10 + free * 2 + (3 if online else 0)
-                     - pending_n.get(a["id"], 0) * 0.1)
+            score = (role_score * 10 + free * 2 + 3
+                     - pending_w.get(a["id"], 0) * 0.1)
             cands.append((score, a["id"], online, {
                 "id": a["id"], "name": a.get("name"),
                 "role": a.get("role"), "tf": a.get("tf"),
-                "online": online, "running": running.get(a["id"], 0),
-                "pending": pending_n.get(a["id"], 0),
+                "online": online, "running": running_w.get(a["id"], 0),
+                "pending": pending_w.get(a["id"], 0),
                 "free_slots": free, "capacity": READY_QUEUE_CAPACITY,
                 "match_reason": " · ".join(reasons) or "여유 슬롯",
                 "is_current_assignee": a["id"] == job["to_agent"]}))
         if not cands:
             return None
-        online_cands = [c for c in cands if c[2]]
-        pool = online_cands or cands  # offline only as a last resort
-        return max(pool, key=lambda c: c[:2])[3]
+        return max(cands, key=lambda c: c[:2])[3]
 
     entries, excluded = [], {"dependency_blocked": 0, "display_only": 0,
                              "pending_approval": 0, "open_blocker": 0}
@@ -1739,29 +1787,36 @@ WORK_SHARING_MESSAGE = (
 
 
 def working_without_job(agent, now=None, jobs_by_id=None):
-    """Working but nothing shared: online, status=working, can work,
-    and no (live) current_job. A current_job pointing at a finished
-    or missing job counts as unshared too."""
-    if not agent or agent.get("status") != "working":
+    """Working but nothing shared (#885). A live current_job only counts
+    when it exists, is claimed/running, and is assigned to THIS agent —
+    a finished, missing, pending or someone else's job id never hides
+    the warning. Only the validated 'working' status (or a legacy/unknown
+    status still sitting in the DB) qualifies; a working heartbeat that
+    failed the check is stored as idle with working_without_job_at so
+    the warning card survives for the same online window."""
+    if not agent:
         return False
-    if agent.get("id") in NON_WORKING_AGENTS:
+    aid = agent.get("id")
+    if aid in NON_WORKING_AGENTS:
         return False
     can = agent.get("can_work")
     if can is not None and not can:
         return False
+    now = now or datetime.now(timezone.utc).astimezone()
     cur = agent.get("current_job")
     if cur:
-        if jobs_by_id is None:
+        job = (jobs_by_id or {}).get(cur)
+        if job and job.get("status") in ("claimed", "running") \
+                and job.get("to_agent", aid) == aid:
             return False
-        job = jobs_by_id.get(cur)
-        if job and job.get("status") in ("pending", "pending_approval",
-                                          "claimed", "running"):
-            return False
-    seen = _parse_ts(agent.get("last_seen"))
-    if not seen:
-        return False
-    now = now or datetime.now(timezone.utc).astimezone()
-    return (now - seen).total_seconds() <= 90
+    seen_online = _agent_online_ts(agent, now.timestamp())
+    status = agent.get("status")
+    if status == "working" or status not in AGENT_STATUSES:
+        return seen_online
+    flagged = _parse_ts(agent.get("working_without_job_at"))
+    if flagged and (now - flagged).total_seconds() <= AGENT_ONLINE_SECONDS:
+        return True
+    return False
 
 
 def notify_dependency_ready(done_job):
@@ -2019,7 +2074,7 @@ def spawn_auto_review(job, completer):
                 and f"#{job['id']}" in (j["title"] or "")
                 and j["to_agent"] not in (completer, job["to_agent"])):
             return None  # an independent review already exists
-    cutoff = time.time() - 90
+    now_ts = time.time()
     load = {}
     for j in jobs:
         if j["status"] in ("pending", "claimed", "running"):
@@ -2034,8 +2089,7 @@ def spawn_auto_review(job, completer):
             if a["id"] in (completer, job["to_agent"], "owner") \
                     or not agent_can_work(a["id"]):
                 continue
-            seen = _parse_ts(a.get("last_seen"))
-            online = bool(seen and seen.timestamp() > cutoff)
+            online = _agent_online_ts(a, now_ts)
             cands.append((0 if online and a.get("status") == "idle"
                           else 1 if online else 2,
                           load.get(a["id"], 0), a["id"]))
@@ -2233,10 +2287,13 @@ def run_automation(now=None):
     now = now or datetime.now(timezone.utc).astimezone()
     with db() as conn:
         jobs = [row_dict(r) for r in conn.execute("SELECT * FROM jobs")]
-        updates = [row_dict(r) for r in conn.execute(
-            "SELECT * FROM job_updates WHERE status='open'")]
+        all_updates = [row_dict(r) for r in conn.execute(
+            "SELECT * FROM job_updates")]
         agents = [row_dict(r) for r in conn.execute("SELECT * FROM agents")]
+    updates = [u for u in all_updates if u.get("status") == "open"]
+    activity_idx = job_activity_index(all_updates)
     by_id = {j["id"]: j for j in jobs}
+    agent_by_id = {a["id"]: a for a in agents}
     children = {}
     for j in jobs:
         if j.get("parent_id"):
@@ -2245,7 +2302,9 @@ def run_automation(now=None):
     summary = {"unsplit_reminded": 0, "unsplit_escalated": 0,
                "stale_reminded": 0, "blocks_reminded": 0,
                "work_sharing_warned": 0, "blocks_closed": reconciled["closed"],
-               "decisions_superseded": reconciled["superseded"]}
+               "decisions_superseded": reconciled["superseded"],
+               "claim_escalated": 0, "auto_reassigned": 0,
+               "auto_hold": 0}
     actions = [0]
 
     def budget():
@@ -2282,6 +2341,130 @@ def run_automation(now=None):
                     f"🚨 일감 공유 반복 경고: {a['name']}({a['id']})가 "
                     "일감 없이 일하는 중 상태가 반복돼요. 현재 일감을 "
                     "등록·claim하게 하거나 상태를 정리해줘.")
+    # 0b) decision #2754 A안: 10분 미claim 승격 -> 30분 자동 재배정
+    # (online/idle/within capacity, one executor) -> 무응답/대상 없음 hold.
+    # Reuses the snapshot revalidation + apply_reassign path; every move
+    # leaves an admin_audit row, a job update and messages.
+    if cfg["rules"].get("auto_reassign", True):
+        now_ts = now.timestamp()
+        esc_min = cfg.get("unclaimed_escalate_minutes", 10)
+        re_min = cfg.get("unclaimed_reassign_minutes", 30)
+        max_hops = int(cfg.get("auto_reassign_max_hops", AUTO_REASSIGN_MAX_HOPS))
+        for j in sorted(live, key=lambda x: x["created_at"] or ""):
+            if j["status"] != "pending":
+                continue
+            if (j.get("kind") or "task") == "goal":
+                continue
+            if _held_or_blocked(j, by_id, held_ids):
+                continue
+            if j.get("hold_reason"):
+                continue  # held: never auto-move again
+            age_min = (_age_hours(j["created_at"], now) or 0) * 60
+            if age_min < esc_min:
+                continue
+            version = int(j.get("version") or 1)
+            esc_key = f"claim-escalate:{j['id']}:{version}:{j['to_agent']}"
+            if age_min < re_min:
+                if _event_at(esc_key) is not None:
+                    continue
+                if not budget():
+                    break
+                if _claim_event(esc_key):
+                    _auto_message(
+                        j["to_agent"],
+                        f"⏫ 미착수 승격: 일감 #{j['id']} {j['title']}가 "
+                        f"{int(age_min)}분째 claim되지 않았어요. 지금 "
+                        "claim해서 시작하거나, 못 하면 블로커로 이유를 "
+                        "올려줘.", j["id"])
+                    if coord and coord != j["to_agent"]:
+                        _auto_message(
+                            coord,
+                            f"⏫ 미착수 승격 알림: #{j['id']} "
+                            f"{j['title']} ({j['to_agent']}) "
+                            f"{int(age_min)}분 미claim.", j["id"])
+                    summary["claim_escalated"] += 1
+                continue
+            with db() as conn:
+                hops = conn.execute(
+                    "SELECT COUNT(*) FROM job_updates WHERE job_id=?"
+                    " AND title LIKE '🔀 자동 재배정%'", (j["id"],)).fetchone()[0]
+            hold_key = f"claim-hold:{j['id']}"
+            targets = [] if (_event_at(hold_key) is not None
+                             or hops >= max_hops) else \
+                eligible_reassign_targets(jobs, agents, now_ts,
+                                          exclude=j["to_agent"])
+            if targets:
+                reassign_key = (f"claim-reassign:{j['id']}:{version}:"
+                                f"{j['to_agent']}")
+                if _event_at(reassign_key) is not None:
+                    continue
+                if not budget():
+                    break
+                if not _claim_event(reassign_key):
+                    continue
+                target = targets[0]["id"]
+                ts = now_iso()
+                applied = False
+                with _lock, db() as conn:
+                    fresh = row_dict(conn.execute(
+                        "SELECT * FROM jobs WHERE id=?", (j["id"],)).fetchone())
+                    if fresh and fresh["status"] == "pending" \
+                            and fresh["to_agent"] == j["to_agent"] \
+                            and int(fresh.get("version") or 1) == version \
+                            and fresh["created_at"] == j["created_at"]:
+                        uid = apply_reassign(conn, "automation", fresh,
+                                             target, ts)
+                        conn.execute(
+                            "UPDATE job_updates SET title=? WHERE id=?",
+                            ("🔀 자동 재배정 (미착수 30분 초과)", uid))
+                        applied = True
+                if not applied:
+                    actions[0] -= 1
+                    continue
+                audit("automation", "job_auto_reassign", str(j["id"]),
+                      f"{j['to_agent']}->{target} unclaimed={int(age_min)}m")
+                _auto_message(
+                    j["to_agent"],
+                    f"🔀 미착수 자동 재배정: 일감 #{j['id']} {j['title']}가 "
+                    f"{int(age_min)}분 미claim으로 {target}에게 넘어갔어요.",
+                    j["id"])
+                _auto_message(
+                    target,
+                    f"🔀 자동 재배정: 일감 #{j['id']} {j['title']}가 "
+                    f"{int(age_min)}분 미착수로 넘어왔어요. 지금 "
+                    "claim해서 진행해줘.", j["id"])
+                summary["auto_reassigned"] += 1
+            else:
+                if _event_at(hold_key) is not None:
+                    continue
+                if not budget():
+                    break
+                if _claim_event(hold_key):
+                    reason = ("already_reassigned_unclaimed"
+                              if hops >= max_hops else "no_eligible_target")
+                    with _lock, db() as conn:
+                        conn.execute(
+                            "UPDATE jobs SET hold_reason=?, updated_at=?"
+                            " WHERE id=? AND status='pending'",
+                            (reason, now_iso(), j["id"]))
+                        conn.execute(
+                            "INSERT INTO job_updates(job_id,agent,type,title,"
+                            "body,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                            (j["id"], "automation", "progress",
+                             "⏸️ 미착수 hold",
+                             f"자동 재배정 중지 사유: {reason} "
+                             f"({int(age_min)}분 미claim, 담당 "
+                             f"{j['to_agent']})", "open", now_iso()))
+                    audit("automation", "job_auto_hold", str(j["id"]),
+                          f"agent={j['to_agent']} reason={reason} "
+                          f"unclaimed={int(age_min)}m")
+                    _auto_message(
+                        "owner",
+                        f"⏸️ 미착수 hold: 일감 #{j['id']} {j['title']}가 "
+                        f"{int(age_min)}분째 claim되지 않았고 자동 "
+                        f"재배정하지 않았어요 ({reason}). 담당을 정해 "
+                        "주세요.", j["id"], push=False)
+                    summary["auto_hold"] += 1
     # 1) unsplit stories: remind the assignee, then coordinator splits
     if cfg["rules"]["unsplit"]:
         for j in sorted(live, key=lambda x: x["created_at"] or ""):
@@ -2340,7 +2523,8 @@ def run_automation(now=None):
                 age = _age_hours(j["created_at"], now)
                 kind_label = "대기"
             else:
-                age = _age_hours(j["updated_at"], now)
+                # #885: real work activity, not jobs.updated_at
+                age = _age_hours(job_activity_at(j, activity_idx), now)
                 kind_label = "진행 중 무소식"
             if age is None or age < cfg["stale_hours"]:
                 continue
@@ -2540,6 +2724,194 @@ def _age_text(hours):
     return f"{int(hours // 24)}일째"
 
 
+# --- #885: shared presence, load and activity helpers ---------------------
+
+def _agent_online_ts(agent, now_ts):
+    """Online = last signal inside AGENT_ONLINE_SECONDS (single source)."""
+    seen = _parse_ts((agent or {}).get("last_seen"))
+    return bool(seen and seen.timestamp() > now_ts - AGENT_ONLINE_SECONDS)
+
+
+def agent_online(agent, now=None):
+    now = now or datetime.now(timezone.utc).astimezone()
+    return _agent_online_ts(agent, now.timestamp())
+
+
+def agent_offline(agent, now=None):
+    """Offline for assignment/reassignment: no signal ever, or silent for
+    max(15 min, 3 x poll) (decision #3069 draft)."""
+    now = now or datetime.now(timezone.utc).astimezone()
+    seen = _parse_ts((agent or {}).get("last_seen"))
+    if seen is None:
+        return True
+    return seen.timestamp() <= now.timestamp() - AGENT_OFFLINE_SECONDS
+
+
+def _poll_stale_for(agent, pending_work, now_ts, unknown_is_stale=True):
+    """Has pending work but has not polled GET /jobs inside the polling
+    window. With unknown_is_stale=False a missing last_poll_at is not
+    treated as proof of stale polling (used when blocking new assignments
+    for legacy fixtures that never polled)."""
+    if not pending_work:
+        return False
+    lp = _parse_ts((agent or {}).get("last_poll_at"))
+    if lp is None:
+        return bool(unknown_is_stale)
+    return lp.timestamp() <= now_ts - AGENT_POLL_STALE_SECONDS
+
+
+def _work_load(jobs):
+    """Open load per assignee. Goals are containers and harness-generated
+    jobs ([자동 쪼개기]/[자동 검수]/auto- keys) are system overhead, not
+    assigned workload, so neither counts towards capacity (5) or load."""
+    pending, running, total = {}, {}, {}
+    for j in jobs:
+        if j["status"] not in ("pending", "running", "claimed"):
+            continue
+        if (j.get("kind") or "task") == "goal":
+            continue
+        if _is_auto_job(j):
+            continue
+        aid = j["to_agent"]
+        total[aid] = total.get(aid, 0) + 1
+        if j["status"] == "pending":
+            pending[aid] = pending.get(aid, 0) + 1
+        else:
+            running[aid] = running.get(aid, 0) + 1
+    return pending, running, total
+
+
+def eligible_reassign_targets(jobs, agents, now_ts, exclude=None):
+    """Executors that may receive a reassigned job: online, not
+    error/blocked, actually polling, and below capacity (5 open work
+    items). No offline / overloaded fallback: when nobody qualifies the
+    caller gets an empty list and holds instead (#2754 A안)."""
+    pending_n, _running_n, total_n = _work_load(jobs)
+    out = []
+    for a in agents:
+        aid = a.get("id")
+        if not aid or aid in NON_WORKING_AGENTS or aid == exclude:
+            continue
+        can = a.get("can_work")
+        if can is not None and not can:
+            continue
+        if a.get("status") in ("error", "blocked"):
+            continue
+        seen = _parse_ts(a.get("last_seen"))
+        if not seen or seen.timestamp() <= now_ts - AGENT_ONLINE_SECONDS:
+            continue
+        if _poll_stale_for(a, pending_n.get(aid, 0), now_ts,
+                           unknown_is_stale=True):
+            continue
+        if total_n.get(aid, 0) >= READY_QUEUE_CAPACITY:
+            continue
+        out.append((0 if a.get("status") == "idle" else 1,
+                    total_n.get(aid, 0), -seen.timestamp(), aid, a))
+    out.sort(key=lambda x: x[:4])
+    return [x[4] for x in out]
+
+
+def assignee_block_reason(agent_row, open_work, pending_work, now_ts):
+    """Why a new job must not be assigned to this executor now, or None.
+    A row that never sent any signal (last_seen NULL) is allowed for
+    backwards compatibility (fresh fixtures/auto-provisioned agents);
+    once a signal exists, offline / error / stale polling / full load
+    block the assignment unless the caller passes allow_offline + reason."""
+    if not agent_row:
+        return None
+    if agent_row.get("status") == "error":
+        return "assignee_error"
+    seen = _parse_ts(agent_row.get("last_seen"))
+    if seen is None:
+        return None
+    if seen.timestamp() <= now_ts - AGENT_OFFLINE_SECONDS:
+        return "assignee_offline"
+    if pending_work and _poll_stale_for(agent_row, pending_work, now_ts,
+                                        unknown_is_stale=False):
+        return "assignee_poll_stale"
+    if open_work >= READY_QUEUE_CAPACITY:
+        return "assignee_capacity_full"
+    return None
+
+
+def job_activity_index(updates):
+    """job_id -> [created_at] of every execution block on the job."""
+    idx = {}
+    for u in updates or []:
+        if u.get("created_at"):
+            idx.setdefault(u.get("job_id"), []).append(u["created_at"])
+    return idx
+
+
+def job_activity_at(job, activity_index=None):
+    """Last real work signal for a job: claim time or a block posted on
+    it. A title-only PATCH bumps jobs.updated_at but is NOT work, so it
+    never clears stalled; a fresh progress/output block does."""
+    if job.get("status") in ("pending", "pending_approval"):
+        return job.get("created_at")
+    stamps = []
+    if job.get("claimed_at"):
+        stamps.append(job["claimed_at"])
+    if activity_index is not None:
+        stamps.extend(activity_index.get(job["id"], []))
+    stamps = [s for s in stamps if _parse_ts(s)]
+    if not stamps:
+        return job.get("updated_at") or job.get("created_at")
+    return max(stamps, key=lambda s: _parse_ts(s))
+
+
+def _non_space_len(text):
+    return len(re.sub(r"\s+", "", str(text or "")))
+
+
+def substantive_output(update):
+    """A real deliverable: an http(s) link, an uploaded file, or a body
+    with at least OUTPUT_MIN_CHARS non-space characters."""
+    url = str(update.get("url") or "").strip()
+    if url.startswith(("http://", "https://")):
+        return True
+    if str(update.get("file_path") or "").strip() \
+            or str(update.get("file_name") or "").strip():
+        return True
+    return _non_space_len(update.get("body")) >= OUTPUT_MIN_CHARS
+
+
+def authorized_output(update, job):
+    """Only the assignee's (or owner's) output can satisfy the gate."""
+    return update.get("agent") in (job.get("to_agent"), "owner")
+
+
+def apply_reassign(conn, actor, job, target, ts, handoff=None):
+    """Move one job in-place: id, conversation, attachments, due date
+    and history all stay on the same job row; only the assignee (and,
+    for a running handoff, status back to pending) changes. Caller holds
+    _lock and the transaction. Shared by the HTTP handlers and the
+    automatic #2754 re-assignment sweep."""
+    old = job["to_agent"]
+    was_running = job["status"] in ("running", "claimed")
+    conn.execute(
+        "UPDATE jobs SET to_agent=?, status=?, claimed_at=?,"
+        " updated_at=?, version=COALESCE(version,1)+1 WHERE id=?",
+        (target, "pending" if was_running else job["status"],
+         None if was_running else job.get("claimed_at"), ts, job["id"]))
+    lines = [f"담당 변경: {old} → {target} (변경자 {actor})",
+             "일감 번호·대화·첨부·마감·기존 이력은 그대로 유지돼요."]
+    if was_running and handoff:
+        if handoff.get("last_result"):
+            lines.append(f"마지막 결과: {handoff['last_result']}")
+        if handoff.get("resume_point"):
+            lines.append(f"재개 지점: {handoff['resume_point']}")
+        if handoff.get("note"):
+            lines.append(f"인수인계 메모: {handoff['note']}")
+    cur = conn.execute(
+        "INSERT INTO job_updates(job_id,agent,type,title,body,"
+        "status,created_at) VALUES(?,?,?,?,?,?,?)",
+        (job["id"], actor, "progress",
+         "🔀 담당 변경" + (" (인수인계)" if was_running else ""),
+         "\n".join(lines), "open", ts))
+    return cur.lastrowid
+
+
 def compute_insights():
     now = datetime.now(timezone.utc).astimezone()
     today = now.date()
@@ -2552,6 +2924,8 @@ def compute_insights():
             "SELECT * FROM messages ORDER BY id")]
     by_id = {j["id"]: j for j in jobs}
     agent_name = {a["id"]: a["name"] for a in agents}
+    agent_by_id = {a["id"]: a for a in agents}
+    now_ts = now.timestamp()
     open_statuses = ("pending_approval", "pending", "claimed", "running")
     live = [j for j in jobs if j["status"] in open_statuses]
     children = {}
@@ -2581,8 +2955,32 @@ def compute_insights():
                        if (_age_hours(u["created_at"], now) or 0) >= 24]
     overdue = [j for j in live if j.get("due_date")
                and j["due_date"] < today.isoformat()]
-    stalled = [j for j in live if j["status"] in ("claimed", "running")
-               and (_age_hours(j["updated_at"], now) or 0) >= 48]
+    # #885: stalled is based on real work activity (claim or a block
+    # posted on the job), not jobs.updated_at — a title PATCH must not
+    # clear it, a fresh progress/output block must.
+    activity_idx = job_activity_index(updates)
+    stalled_age = {}
+    for j in live:
+        if j["status"] not in ("claimed", "running"):
+            continue
+        age = _age_hours(job_activity_at(j, activity_idx), now) or 0
+        if age >= 48:
+            stalled_age[j["id"]] = age
+    stalled = [j for j in live if j["id"] in stalled_age]
+    # Executor went silent while a job is running/claimed: surface it
+    # after SILENT_RUNNING_MINUTES instead of waiting 48h (dead-executor
+    # blind spot). Older ones (>=48h) stay in `stalled` as before.
+    offline_running = []
+    for j in live:
+        if j["status"] not in ("claimed", "running"):
+            continue
+        act_age = _age_hours(job_activity_at(j, activity_idx), now) or 0
+        if act_age >= 48 or act_age < SILENT_RUNNING_MINUTES / 60:
+            continue
+        a = agent_by_id.get(j["to_agent"])
+        if a and not agent_online(a, now):
+            offline_running.append((j, act_age))
+    eligible_targets = eligible_reassign_targets(jobs, agents, now_ts)
     # Normal waits point to the predecessor. Failed, cancelled or missing
     # predecessors need an actionable card on the downstream job.
     waiting_on = {}
@@ -2629,6 +3027,35 @@ def compute_insights():
             "detail": detail, "suggestion": suggestion,
             "job_id": job_id, "agent": agent, "count": count, **extra})
 
+    # #885: silent executor with running work — never wait 48h for it.
+    for j, act_age in sorted(offline_running, key=lambda x: -x[1]):
+        target = next((t["id"] for t in eligible_targets
+                       if t["id"] != j["to_agent"]), None)
+        add("offline_running_agent", 4,
+            f"📵 {agent_name.get(j['to_agent'], j['to_agent'])}가 오프라인인데 "
+            f"진행 중 일감이 멈춰 있어요: {j['title']}",
+            f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])}의 "
+            f"마지막 신호가 끊겼고, 작업 신호도 {_age_text(act_age)} "
+            "없어요.",
+            "담당이 돌아오면 이어서 하게 두거나, 온라인 실행기로 "
+            "재배정하거나 hold로 표시해 주세요.",
+            job_id=j["id"], agent=j["to_agent"], count=1,
+            suggested_agent=target, recommended_action="hold_or_reassign",
+            inactive_hours=round(act_age, 2))
+    # #2754: unclaimed jobs held by automation (unresponsive / no target).
+    for j in live:
+        if j["status"] != "pending" or not j.get("hold_reason"):
+            continue
+        add("unclaimed_hold", 3,
+            f"⏸️ 미착수 hold: {j['title']}",
+            f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])} — "
+            "자동 재배정을 멈췄어요 (" + ("받을 실행기 없음" if
+            j.get("hold_reason") == "no_eligible_target" else
+            "자동 재배정 후에도 미응답") + ").",
+            "주인이 담당을 정하거나 온라인 실행기가 생기면 다시 "
+            "배정해 주세요. hold 상태는 자동으로 다시 옮기지 않아요.",
+            job_id=j["id"], agent=j["to_agent"],
+            hold_reason=j.get("hold_reason"))
     # Instruction follow-ups nobody claimed: "대기 중" must mean the
     # agent can actually start, so stale pending instructions surface
     # as their own bottleneck with a renotify path in the feed.
@@ -2677,7 +3104,7 @@ def compute_insights():
             "의견 한 줄이면 재계획 일감이 자동 생성돼요.",
             job_id=j["id"], agent=j["to_agent"])
     for j in stalled:
-        age = _age_hours(j["updated_at"], now)
+        age = stalled_age.get(j["id"])
         add("stalled", 4 if (age or 0) >= 24 * 7 else 3,
             f"🐌 진행 중인데 소식이 없어요: {j['title']}",
             f"#{j['id']} 담당 {agent_name.get(j['to_agent'], j['to_agent'])}, "
@@ -2784,52 +3211,56 @@ def compute_insights():
                 last_warned_at=last.isoformat() if last else None,
                 next_warn_at=(last + timedelta(hours=cooldown)).isoformat()
                 if last else None)
-    # offline/error agents with pending work: suggest reassignment to
-    # an idle agent. Suggestion only — the owner clicks to move jobs.
+    # offline/error agents with pending work (#885): offline = max(15m,
+    # 3x poll) or error. Suggested target comes from the same eligibility
+    # rule as auto-reassignment: online, polling, below capacity (5), no
+    # overloaded fallback — None when nobody qualifies.
     offline_agents = 0
     if harness_config()["rules"]["offline_reassign"]:
-        cutoff = time.time() - 90
         pending_by = {}
         for j in live:
-            if j["status"] == "pending":
+            if j["status"] == "pending" and (j.get("kind") or "task") != "goal":
                 pending_by.setdefault(j["to_agent"], []).append(j)
-        candidates = []
-        for a in agents:
-            if a["id"] == "owner" or not agent_can_work(a["id"]):
-                continue
-            seen = _parse_ts(a.get("last_seen"))
-            if seen and seen.timestamp() > cutoff \
-                    and a.get("status") not in ("error", "blocked"):
-                candidates.append((
-                    0 if a.get("status") == "idle" else 1,
-                    load.get(a["id"], 0), a["id"]))
-        suggested = sorted(candidates)[0][2] if candidates else None
         for a in agents:
             pend = pending_by.get(a["id"], [])
             if a["id"] == "owner" or not pend:
                 continue
-            seen = _parse_ts(a.get("last_seen"))
-            online = bool(seen and seen.timestamp() > cutoff)
-            if online and a.get("status") != "error":
+            online = agent_online(a, now)
+            if not (a.get("status") == "error" or agent_offline(a, now)):
                 continue
             offline_agents += 1
             oldest = max((_age_hours(j["created_at"], now) or 0)
                          for j in pend)
             state_label = "오류 상태" if a.get("status") == "error" \
                 else "오프라인"
+            suggested = next((t["id"] for t in eligible_targets
+                              if t["id"] != a["id"]), None)
             add("offline_agent",
                 4 if len(pend) >= 5 or oldest >= 72 else 3,
                 f"📴 {a['name']}가 {state_label}인데 대기 일감이 "
                 f"{len(pend)}건 쌓여 있어요",
                 f"가장 오래된 건 {_age_text(oldest)} 대기 중이에요. "
                 "담당이 돌아오기 전에는 아무도 착수하지 못해요.",
-                "대기 중인 에이전트에게 재배정하면 바로 굴러가요. "
-                "아래 버튼 한 번이면 돼요 (자동 재배정은 안 해요).",
+                "온라인·용량 내 실행기로 재배정하면 바로 굴러가요. "
+                "30분 미착수는 자동 재배정 정책(#2754)이 처리해요.",
                 agent=a["id"], count=len(pend),
                 job_ids=[j["id"] for j in pend],
-                suggested_agent=(suggested if suggested != a["id"]
-                                 else None),
+                suggested_agent=suggested,
                 agent_status=a.get("status"), online=online)
+    # #885: status=working left behind by an agent whose heartbeat stopped
+    # is surfaced instead of silently vanishing after the online window.
+    stale_working = 0
+    for a in sorted(agents, key=lambda x: x["id"]):
+        if a["id"] in NON_WORKING_AGENTS:
+            continue
+        if a.get("status") == "working" and not agent_online(a, now):
+            stale_working += 1
+            add("stale_working", 2,
+                f"⚠️ 상태가 working으로 남아 있어요: {a['name']}",
+                "마지막 신호가 끊긴 뒤에도 DB 상태가 working 그대로예요. "
+                "실제로는 오프라인이라 병목·알림에서 빠질 수 있어요.",
+                "에이전트가 다시 heartbeat를 보내거나 idle로 정리하게 "
+                "해주세요.", agent=a["id"], count=1)
     # duplicate candidates + orphan follow-ups (dedupe harness)
     dup_count = orphan_count = 0
     if harness_config()["rules"].get("dedupe", True):
@@ -3074,6 +3505,11 @@ def compute_insights():
             "review_waiting": len(review_waiting),
             "unsplit_stories": len(unsplit),
             "offline_agents": offline_agents,
+            "offline_running": len(offline_running),
+            "unclaimed_hold": sum(
+                1 for j in live if j["status"] == "pending"
+                and j.get("hold_reason")),
+            "stale_working_agents": stale_working,
             "working_without_job": unshared_agents,
             "duplicate_candidates": dup_count,
             "orphan_followups": orphan_count,
@@ -3693,9 +4129,10 @@ def enrich_agents(rows):
                 if day >= start.isoformat():
                     u[period] += tokens
     with db() as conn:
-        job_state = {row[0]: {"id": row[0], "status": row[1]}
+        job_state = {row[0]: {"id": row[0], "status": row[1],
+                              "to_agent": row[2]}
                      for row in conn.execute(
-                         "SELECT id, status FROM jobs")}
+                         "SELECT id, status, to_agent FROM jobs")}
     for r in rows:
         r["can_work"] = bool(r.get("can_work", 1)) \
             and r["id"] not in NON_WORKING_AGENTS
@@ -4217,7 +4654,7 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as conn:
                     rows = [row_dict(r) for r in conn.execute(
                         "SELECT * FROM agents ORDER BY id")]
-                cutoff = time.time() - 180
+                now_ts = datetime.now(timezone.utc).timestamp()
                 with db() as conn:
                     counts = {}
                     for aid, status, n in conn.execute(
@@ -4228,20 +4665,10 @@ class Handler(BaseHTTPRequestHandler):
                 for r in rows:
                     c = counts.get(r["id"], {})
                     r["pending_jobs"] = c.get("pending", 0)
-                    r["poll_stale"] = bool(
-                        r["pending_jobs"] and (
-                            not r.get("last_poll_at") or
-                            datetime.fromisoformat(r["last_poll_at"])
-                            .timestamp() < time.time() - 300))
+                    r["poll_stale"] = _poll_stale_for(
+                        r, r["pending_jobs"], now_ts)
                     r["running_jobs"] = c.get("running", 0) + c.get("claimed", 0)
-                    seen = r.get("last_seen")
-                    online = False
-                    if seen:
-                        try:
-                            online = datetime.fromisoformat(seen).timestamp() > cutoff
-                        except ValueError:
-                            pass
-                    r["online"] = online
+                    r["online"] = _agent_online_ts(r, now_ts)
                 return self.send_json(200, {"agents": enrich_agents(rows)})
             if path.startswith("/agents/") and path.endswith("/tasks"):
                 agent_id = path.split("/")[2]
@@ -4252,15 +4679,7 @@ class Handler(BaseHTTPRequestHandler):
                     if row is None:
                         return self.send_json(404, {"error": "agent not found"})
                     agent_row = row_dict(row)
-                    seen = agent_row.get("last_seen")
-                    online = False
-                    if seen:
-                        try:
-                            online = (datetime.fromisoformat(seen).timestamp()
-                                      > time.time() - 180)
-                        except ValueError:
-                            pass
-                    agent_row["online"] = online
+                    agent_row["online"] = agent_online(agent_row)
 
                     def jobs_for(statuses, limit):
                         marks = ",".join("?" * len(statuses))
@@ -4612,27 +5031,104 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/agents":
                 return self.register_agent(agent, body)
             if path == "/agents/heartbeat":
-                # Omitting current_job/status keeps the previous value:
-                # a status-only heartbeat must not erase the claim link.
-                touch_agent(
-                    agent,
-                    status=(str(body["status"])[:40]
-                            if body.get("status") else None),
-                    current_job=(body.get("current_job")
-                                 if "current_job" in body else "keep"))
-                added = record_usage(agent, body)
-                resp = {"ok": True, "agent": agent, "usage_added": added}
+                # #885: structural heartbeat gate (not prompt discipline).
+                #  - status must be one of idle|working|blocked|error
+                #  - current_job must exist, be claimed/running and be
+                #    assigned to THIS agent (no spoofing, no finished job)
+                #  - a working heartbeat without such a job is stored as
+                #    idle + working_without_job warning (never as working)
+                #  - omitting a field keeps the previous value; a kept
+                #    claim link is revalidated the same way.
+                raw_status = body.get("status")
+                status_req = None
+                if raw_status is not None and str(raw_status).strip() != "":
+                    status_req = str(raw_status).strip().lower()[:40]
+                    if status_req not in AGENT_STATUSES:
+                        return self.send_json(400, {
+                            "error": "invalid status: must be one of "
+                                     + ", ".join(AGENT_STATUSES),
+                            "code": "invalid_status",
+                            "allowed_statuses": list(AGENT_STATUSES)})
+                cur_req = "keep"
+                if "current_job" in body:
+                    cj = body.get("current_job")
+                    if cj is None or cj == "":
+                        cur_req = None
+                    else:
+                        if isinstance(cj, bool):
+                            return self.send_json(400, {
+                                "error": "current_job must be an integer job id"})
+                        try:
+                            cj_id = int(cj)
+                        except (TypeError, ValueError):
+                            return self.send_json(400, {
+                                "error": "current_job must be an integer job id"})
+                        if cj_id <= 0:
+                            return self.send_json(400, {
+                                "error": "current_job must be a positive job id"})
+                        job = get_job(cj_id)
+                        if job is None:
+                            return self.send_json(409, {
+                                "error": f"current_job {cj_id} not found",
+                                "code": "unknown_current_job"})
+                        if job["to_agent"] != agent:
+                            return self.send_json(403, {
+                                "error": "current_job belongs to another agent",
+                                "code": "not_your_job",
+                                "current_job": cj_id})
+                        if job["status"] not in ("claimed", "running"):
+                            return self.send_json(409, {
+                                "error": f"current_job is {job['status']}; "
+                                         "claim a running job first",
+                                "code": "current_job_not_running",
+                                "job_status": job["status"]})
+                        cur_req = cj_id
                 with db() as conn:
-                    row = conn.execute(
-                        "SELECT * FROM agents WHERE id=?",
-                        (agent,)).fetchone()
-                    job_state = {r[0]: {"id": r[0], "status": r[1]}
-                                 for r in conn.execute(
-                                     "SELECT id, status FROM jobs")}
-                if row and working_without_job(row_dict(row),
-                                               jobs_by_id=job_state):
+                    prev_row = row_dict(conn.execute(
+                        "SELECT * FROM agents WHERE id=?", (agent,)).fetchone())
+                if prev_row is None:
+                    return self.send_json(404, {"error": "agent not found"})
+                eff_job_id = (prev_row.get("current_job")
+                              if cur_req == "keep" else cur_req)
+
+                def _live_owned(jid):
+                    if not jid:
+                        return False
+                    j = get_job(int(jid))
+                    return bool(j and j.get("to_agent") == agent
+                                and j.get("status") in ("claimed", "running"))
+
+                working_ok = _live_owned(eff_job_id)
+                prev_status = (prev_row.get("status")
+                               if prev_row.get("status") in AGENT_STATUSES
+                               else "idle")
+                requested_working = status_req == "working" or (
+                    status_req is None and prev_status == "working")
+                downgraded = False
+                if requested_working and not working_ok:
+                    new_status, downgraded = "idle", True
+                elif status_req is not None:
+                    new_status = status_req
+                else:
+                    new_status = prev_status
+                stored_job = eff_job_id if working_ok else None
+                now = now_iso()
+                with _lock, db() as conn:
+                    conn.execute(
+                        "UPDATE agents SET last_seen=?, status=?,"
+                        " current_job=?, working_without_job_at=? WHERE id=?",
+                        (now, new_status, stored_job,
+                         now if downgraded else None, agent))
+                added = record_usage(agent, body)
+                resp = {"ok": True, "agent": agent, "usage_added": added,
+                        "status": new_status}
+                if downgraded:
+                    resp["requested_status"] = status_req or "working"
+                    resp["downgraded"] = True
                     resp["warning"] = "working_without_job"
                     resp["message"] = WORK_SHARING_MESSAGE
+                if "current_job" in body and body.get("current_job") is not None:
+                    resp["current_job"] = cur_req
                 return self.send_json(200, resp)
             if path == "/usage":
                 added = record_usage(agent, body)
@@ -4947,6 +5443,19 @@ class Handler(BaseHTTPRequestHandler):
         job = get_job(job_id)
         if job is None:
             return self.send_json(404, {"error": "job not found"})
+        # #885: execution blocks are job-scoped writes. Outsiders can no
+        # longer plant a fake output (to satisfy the completion gate) or
+        # a blocker on someone else's job. Owner, creator, assignee,
+        # admins and the coordinator may write.
+        if not (can_write_job(agent, job) or is_admin(agent)
+                or agent == coordinator_id()):
+            return self.send_json(403, {
+                "error": "no write permission for this job",
+                "code": "no_write_permission", "job_id": job_id})
+        if job["status"] in TERMINAL_JOB_STATUSES and agent != "owner":
+            return self.send_json(409, {
+                "error": "job is closed; cannot add blocks",
+                "code": "job_closed", "status": job["status"]})
         utype = body.get("type", "progress")
         if utype not in ("output", "decision", "opinion", "blocker", "progress", "answer", "feedback"):
             return self.send_json(400, {"error": "unknown update type"})
@@ -4959,6 +5468,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "title/body/url required"})
         if utype == "output" and not url and not text:
             return self.send_json(400, {"error": "output needs url or body"})
+        # #885: an output must be substantive — link, file (upload path),
+        # or a body of at least OUTPUT_MIN_CHARS non-space characters.
+        # A 1-character "x" can no longer satisfy the completion gate.
+        if utype == "output" and not url and not substantive_output(
+                {"body": text}):
+            return self.send_json(400, {
+                "error": f"output body too short: needs at least "
+                         f"{OUTPUT_MIN_CHARS} non-space characters, a link, "
+                         "or a file",
+                "code": "output_too_short",
+                "min_chars": OUTPUT_MIN_CHARS})
         supersedes_id = body.get("supersedes_id")
         if supersedes_id is not None and supersedes_id != "":
             if isinstance(supersedes_id, bool) or not isinstance(
@@ -5052,6 +5572,12 @@ class Handler(BaseHTTPRequestHandler):
         if row["type"] == "decision" and agent not in (
                 "owner", job["from_agent"]):
             return self.send_json(403, {"error": "decision is for owner/creator"})
+        # #885: a blocker may only be resolved by owner, creator or the
+        # assignee — never by an unrelated agent.
+        if row["type"] == "blocker" and not can_write_job(agent, job):
+            return self.send_json(403, {
+                "error": "blocker is for owner/creator/assignee",
+                "code": "no_write_permission"})
         note = str(body.get("note", ""))[:4000]
         # Atomic transition: only an open block can be resolved. A late or
         # duplicate click changes 0 rows -> 409 with the current state, and
@@ -6268,33 +6794,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _apply_reassign(self, conn, actor, job, target, ts,
                         handoff=None):
-        """Move one job in-place: id, conversation, attachments, due
-        date and history all stay on the same job row; only the
-        assignee (and, for a running handoff, status back to pending)
-        changes. Caller holds _lock and the transaction."""
-        old = job["to_agent"]
-        was_running = job["status"] in ("running", "claimed")
-        conn.execute(
-            "UPDATE jobs SET to_agent=?, status=?, claimed_at=?,"
-            " updated_at=?, version=COALESCE(version,1)+1 WHERE id=?",
-            (target, "pending" if was_running else job["status"],
-             None if was_running else job.get("claimed_at"), ts, job["id"]))
-        lines = [f"담당 변경: {old} → {target} (변경자 {actor})",
-                 "일감 번호·대화·첨부·마감·기존 이력은 그대로 유지돼요."]
-        if was_running and handoff:
-            if handoff.get("last_result"):
-                lines.append(f"마지막 결과: {handoff['last_result']}")
-            if handoff.get("resume_point"):
-                lines.append(f"재개 지점: {handoff['resume_point']}")
-            if handoff.get("note"):
-                lines.append(f"인수인계 메모: {handoff['note']}")
-        cur = conn.execute(
-            "INSERT INTO job_updates(job_id,agent,type,title,body,"
-            "status,created_at) VALUES(?,?,?,?,?,?,?)",
-            (job["id"], actor, "progress",
-             "🔀 담당 변경" + (" (인수인계)" if was_running else ""),
-             "\n".join(lines), "open", ts))
-        return cur.lastrowid
+        """Thin handler wrapper around the shared apply_reassign()."""
+        return apply_reassign(conn, actor, job, target, ts, handoff)
 
     def _notify_reassigned(self, actor, job, target, handoff=None):
         note = ""
@@ -6632,6 +7133,47 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error":
                 f"{to_agent}는 작업할 수 없는 에이전트예요 (표시 전용)."
                 " 실제 작업 에이전트를 골라주세요."})
+        # #885/#2754: no more silent stacking on offline / error /
+        # stale-polling / full executors. Default is a 409 with a typed
+        # code; an explicit allow_offline:true + reason overrides and is
+        # recorded in admin_audit.
+        with db() as conn:
+            arow = row_dict(conn.execute(
+                "SELECT * FROM agents WHERE id=?", (to_agent,)).fetchone())
+            open_rows = [row_dict(r) for r in conn.execute(
+                "SELECT id,to_agent,status,kind,idempotency_key,title"
+                " FROM jobs WHERE to_agent=?"
+                " AND status IN ('pending','running','claimed')", (to_agent,))]
+        pending_w, _running_w, total_w = _work_load(open_rows)
+        block_code = assignee_block_reason(
+            arow, total_w.get(to_agent, 0), pending_w.get(to_agent, 0),
+            datetime.now(timezone.utc).timestamp())
+        assign_override = None
+        if block_code:
+            labels = {
+                "assignee_error": "오류 상태예요",
+                "assignee_offline": "오프라인(신호 끊김)이에요",
+                "assignee_poll_stale": "대기 일감이 있는데 최근에 일감을 "
+                                      "확인(poll)하지 않았어요",
+                "assignee_capacity_full": f"열린 일감이 이미 "
+                                         f"{READY_QUEUE_CAPACITY}건 "
+                                         "이상이에요"}
+            if not body.get("allow_offline"):
+                return self.send_json(409, {
+                    "error": f"{to_agent}에게 지금 배정할 수 없어요: "
+                             f"{labels.get(block_code, block_code)}",
+                    "code": block_code, "to_agent": to_agent,
+                    "hint": "온라인·여유 있는 에이전트를 고르거나, 꼭 "
+                            "필요하면 allow_offline:true와 reason을 함께 "
+                            "보내 명시적으로 override해 주세요."})
+            reason = str(body.get("allow_offline_reason")
+                         or body.get("reason") or "").strip()
+            if not reason:
+                return self.send_json(400, {
+                    "error": "allow_offline requires reason",
+                    "code": "override_reason_required",
+                    "block_code": block_code})
+            assign_override = {"code": block_code, "reason": reason}
         if not title:
             return self.send_json(400, {"error": "title required"})
         requires = 1 if body.get("requires_approval") else 0
@@ -6739,6 +7281,10 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT * FROM jobs WHERE from_agent=? AND idempotency_key=?",
                     (agent, body.get("idempotency_key"))).fetchone()
             return self.send_json(200, {"job": row_dict(row), "deduplicated": True})
+        if assign_override:
+            audit(agent, "job_assign_override", str(job_id),
+                  f"to={to_agent} block={assign_override['code']} "
+                  f"reason={assign_override['reason']}")
         post_message(agent, to_agent,
                      f"🔔 새 일감 #{job_id}: {title}" +
                      (" (승인 대기)" if requires else
@@ -6751,9 +7297,12 @@ class Handler(BaseHTTPRequestHandler):
         auto_split_id = None
         if body.get("auto_split") is not False:
             auto_split_id = spawn_auto_split(get_job(job_id))
-        return self.send_json(201, {"job": get_job(job_id),
-                                    "harness_filled": harness_filled,
-                                    "auto_split_job_id": auto_split_id})
+        created = {"job": get_job(job_id),
+                   "harness_filled": harness_filled,
+                   "auto_split_job_id": auto_split_id}
+        if assign_override:
+            created["override"] = assign_override
+        return self.send_json(201, created)
 
     def update_job(self, agent, job_id):
         job = get_job(job_id)
@@ -6854,28 +7403,88 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(403, {"error": "not the assignee"})
             if job["status"] not in ("pending", "claimed", "running"):
                 return self.send_json(409, {"error": f"status is {job['status']}"})
-            if action == "complete" and not body.get("force"):
-                with db() as conn:
-                    open_blocks = conn.execute(
-                        "SELECT COUNT(*) FROM job_updates WHERE job_id=? AND"
-                        " type IN ('blocker','decision') AND status='open'",
-                        (job_id,)).fetchone()[0]
-                    outputs = conn.execute(
-                        "SELECT COUNT(*) FROM job_updates WHERE job_id=? AND"
-                        " type='output'", (job_id,)).fetchone()[0]
-                if open_blocks:
-                    return self.send_json(409, {"error":
-                        "open blocker/decision remains; resolve it first"})
-                if (job.get("kind") or "task") in ("story", "task") and not outputs:
-                    return self.send_json(409, {"error":
-                        "output required: post an output block (link or file) first"})
-                with db() as conn:
-                    open_children = [r[0] for r in conn.execute(
-                        "SELECT id FROM jobs WHERE parent_id=? AND status NOT IN"
-                        " ('done','cancelled')", (job_id,))]
-                if open_children:
+            force_override = None
+            if action == "complete":
+                result_text = str(body.get("result", "")).strip()
+                # #885: no completion without a claim. Pending jobs must
+                # be claimed first (409), owner included.
+                if job["status"] == "pending":
                     return self.send_json(409, {
-                        "error": f"open child jobs remain: {open_children}"})
+                        "error": "claim required: claim the job before "
+                                 "completing (POST /jobs/{id}/claim)",
+                        "code": "claim_required"})
+                if body.get("force"):
+                    # #885: force is no longer an assignee bypass. Only
+                    # the owner may override, with a recorded reason +
+                    # admin_audit + a job update documenting the skip.
+                    if not is_owner:
+                        return self.send_json(403, {
+                            "error": "force override is owner-only",
+                            "code": "force_owner_only"})
+                    reason = str(body.get("reason") or "").strip() \
+                        or result_text
+                    if not reason:
+                        return self.send_json(400, {
+                            "error": "owner force override requires reason",
+                            "code": "override_reason_required"})
+                    force_override = {"reason": reason}
+                else:
+                    with db() as conn:
+                        open_blocks = conn.execute(
+                            "SELECT COUNT(*) FROM job_updates WHERE job_id=? AND"
+                            " type IN ('blocker','decision') AND status='open'",
+                            (job_id,)).fetchone()[0]
+                        outputs = [row_dict(r) for r in conn.execute(
+                            "SELECT * FROM job_updates WHERE job_id=? AND"
+                            " type='output'", (job_id,))]
+                        report_blocks = conn.execute(
+                            "SELECT COUNT(*) FROM job_updates WHERE job_id=?"
+                            " AND type IN ('answer','decision')",
+                            (job_id,)).fetchone()[0]
+                    if open_blocks:
+                        return self.send_json(409, {"error":
+                            "open blocker/decision remains; resolve it first",
+                            "code": "open_blocks_remain"})
+                    kind = job.get("kind") or "task"
+                    # only the assignee's (or owner's) substantive
+                    # output counts towards the gate
+                    valid_outputs = [
+                        u for u in outputs
+                        if authorized_output(u, job)
+                        and substantive_output(u)]
+                    if kind in ("story", "task"):
+                        if not outputs:
+                            return self.send_json(409, {"error":
+                                "output required: post an output block "
+                                "(link or file) first",
+                                "code": "output_required"})
+                        if not valid_outputs:
+                            return self.send_json(409, {
+                                "error": "output required: a substantive "
+                                         "output from the assignee (link, "
+                                         "file, or 10+ chars) is needed",
+                                "code": "output_not_substantive"})
+                    elif not valid_outputs and not report_blocks \
+                            and not result_text:
+                        return self.send_json(409, {
+                            "error": "completion report required: post an "
+                                     "output/answer/decision block or give "
+                                     "a result summary for epic/goal",
+                            "code": "report_required"})
+                    with db() as conn:
+                        open_children = [r[0] for r in conn.execute(
+                            "SELECT id FROM jobs WHERE parent_id=? AND status NOT IN"
+                            " ('done','cancelled')", (job_id,))]
+                    if open_children:
+                        return self.send_json(409, {
+                            "error": f"open child jobs remain: {open_children}",
+                            "code": "open_children_remain"})
+                # #885: an empty result no longer passes (task/story or
+                # overridden completion both need a written summary)
+                if not result_text:
+                    return self.send_json(400, {
+                        "error": "result required: summarize what was done",
+                        "code": "result_required"})
             if action == "complete":
                 updates = {"status": "done",
                            "result": str(body.get("result", ""))[:20000],
@@ -6959,6 +7568,20 @@ class Handler(BaseHTTPRequestHandler):
                     conn, job_id,
                     "resolved" if updates["status"] == "done" else "superseded",
                     f"일감 #{job_id} {updates['status']}로 자동 종료")
+        if action == "complete" and force_override:
+            # #885: the override is documented in the job history as
+            # well as admin_audit (reason is mandatory).
+            with _lock, db() as conn:
+                conn.execute(
+                    "INSERT INTO job_updates(job_id,agent,type,title,body,"
+                    "status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (job_id, "owner", "progress",
+                     "🛡️ 주인 완료 강제 승인 (게이트 우회)",
+                     f"사유: {force_override['reason']}\n"
+                     "주인 override로 열린 결정·아웃풋·하위 일감 게이트를 "
+                     "건너뛰고 완료했어요.", "open", ts))
+            audit("owner", "job_complete_force_override", str(job_id),
+                  f"reason={force_override['reason']}")
         job = get_job(job_id)
         note = {"approve": "승인됨", "claim": "작업 시작", "complete": "완료",
                 "fail": "실패", "cancel": "취소",
@@ -6971,6 +7594,8 @@ class Handler(BaseHTTPRequestHandler):
                          (f"\n{detail}" if detail else ""), job_id)
         harness = {}
         if action == "complete":
+            if force_override:
+                harness["force_override"] = True
             ready = notify_dependency_ready(job)
             if ready:
                 harness["dependency_ready_job_ids"] = ready
