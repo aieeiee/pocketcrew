@@ -1999,7 +1999,7 @@ function bnFeedHtml(b,i){
       ${f.body?`<div class="fbody">${md(f.body)}</div>`:""}
       ${f.resolution?`<div class="fbody">결정/해결: ${md(f.resolution)}</div>`:""}
       ${f.url?`<div class="fbody"><a href="${esc(f.url)}" target="_blank" rel="noopener">🔗 ${esc(f.url)}</a></div>`:""}
-      ${f.file_name?`<div class="actions"><button class="btn ghost small" onclick="downloadFile(${f.update_id},'${esc(f.file_name)}')">⬇️ ${esc(f.file_name)}</button></div>`:""}
+      ${f.file_name?`<div class="actions">${filePreviewBtn(f.update_id,f.file_name)}<button class="btn ghost small" onclick="downloadFile(${f.update_id},'${esc(f.file_name)}')">⬇️ ${esc(f.file_name)}</button></div>`:""}
     </div></div>`;}).join("")}</div>`:"";
   return bnFeedSummary(b)
     +`<div class="bn-actions"><button class="btn ghost small" onclick="toggleBnFeed(${i})">
@@ -2092,7 +2092,7 @@ function updatesSection(j){
     <span class="sub">${esc(agentName(u.agent))} · ${u.status==="open"?"열림":({resolved:"해결됨",approved:"승인됨",rejected:"반려됨",superseded:"대체됨"}[u.status]||esc(u.status))}</span>
     ${u.body?`<div class="body">${md(u.body)}</div>`:""}
     ${u.url?`<div><a href="${esc(u.url)}" target="_blank" rel="noopener">🔗 ${esc(u.url)}</a></div>`:""}
-    ${u.file_name?`<div><button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button></div>`:""}
+    ${u.file_name?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px">${filePreviewBtn(u.id,u.file_name)}<button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button></div>`:""}
     ${u.resolution?`<div class="body">결정/해결: ${md(u.resolution)}</div>`:""}
     ${u.status==="open"&&u.type==="decision"&&!demoMode?`
       <textarea class="dec-note" id="dec-note-job-${u.id}" rows="2"
@@ -2564,6 +2564,7 @@ function drawerBlock(u){
     ${u.body?`<div class="body">${md(u.body)}</div>`:""}
     ${u.url?`<div><a href="${esc(u.url)}" target="_blank" rel="noopener">🔗 ${esc(u.url)}</a></div>`:""}
     ${u.file_name?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px">
+      ${filePreviewBtn(u.id,u.file_name)}
       <button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button>
       <button class="btn ghost small" onclick="showFileSha(${u.id})">SHA-256 보기</button></div>
       <div class="sha" id="sha-${u.id}">${sha?"SHA-256: "+esc(sha):""}</div>`
@@ -2761,6 +2762,34 @@ function fileKindOf(name){const ext=(name||"").toLowerCase().match(/\.[a-z0-9]+$
   if([".mp4",".mov",".webm",".mkv"].includes(ext))return "video";
   if([".mp3",".wav",".m4a",".ogg"].includes(ext))return "audio";
   return "doc";}
+function fileExtOf(name){return (name||"").toLowerCase().match(/\.[a-z0-9]+$/)?.[0]||"";}
+function canPreviewName(name){
+  const k=fileKindOf(name);
+  return ["image","video","audio"].includes(k)
+    ||[".md",".txt",".json",".csv",".srt"].includes(fileExtOf(name));
+}
+function findUpdateById(uid){
+  for(const j of (state.jobs||[])){
+    for(const u of (j.updates||[]))if(u.id===uid)return u;
+  }
+  return null;
+}
+// File info for the preview modal: the newest /files entries first, then the
+// job update itself so rows older than the /files window still preview (#813).
+function previewFileInfo(uid){
+  const known=(state.files||[]).find(x=>x.update_id===uid);
+  if(known)return known;
+  const u=findUpdateById(uid);
+  if(u&&u.file_name)return {update_id:u.id,file_name:u.file_name,
+    kind:fileKindOf(u.file_name),ext:fileExtOf(u.file_name)};
+  return null;
+}
+// 👁️ Preview button for file rows rendered from job updates (job drawer,
+// goal detail, job cards) — same preview rule as attachmentsHtml().
+function filePreviewBtn(uid,fileName){
+  if(!fileName||!canPreviewName(fileName))return "";
+  return `<button class="btn ghost small" data-pv-uid="${uid}" onclick="previewFile(${uid})">👁️ 바로보기</button>`;
+}
 const decPreviews={}; // slotId -> {uid} open evidence preview per card
 function descendantJobs(j){
   const out=[];const seen=new Set([j.id]);let frontier=[j.id];
@@ -2898,7 +2927,7 @@ function inboxItem(u,j,where){
     const detail=open?`
       ${u.body?`<div class="body">${md(u.body)}</div>`:""}
       ${u.url?`<div><a href="${esc(u.url)}" target="_blank" rel="noopener">🔗 ${esc(u.url)}</a></div>`:""}
-      ${u.file_name?`<div class="actions"><button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button></div>`:""}
+      ${u.file_name?`<div class="actions">${filePreviewBtn(u.id,u.file_name)}<button class="btn ghost small" onclick="downloadFile(${u.id},'${esc(u.file_name)}')">⬇️ ${esc(u.file_name)} 다운로드</button></div>`:""}
       ${attachmentsHtml(u,j,where)}
       ${demoMode?"":`<textarea class="dec-note" id="dec-note-inbox-${u.id}" rows="2"
         placeholder="결정 메모 (선택) — 승인 조건이나 반려 이유를 적으면 담당에게 전달돼요"
@@ -3635,7 +3664,7 @@ function ensurePvModal(){
   return m;
 }
 async function openPreviewModal(uid,fromFiles){
-  const f=(state.files||[]).find(x=>x.update_id===uid);if(!f)return;
+  const f=previewFileInfo(uid);if(!f)return;
   modalPreviewUid=uid;openPreviewId=uid;modalFromFiles=!!fromFiles;
   const m=ensurePvModal();
   m.style.display="flex";
