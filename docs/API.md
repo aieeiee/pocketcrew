@@ -55,6 +55,9 @@
 | POST | `/rooms/{id}/messages/{mid}/promote` | 일감방 메시지를 일감 실행블록으로 승격 `{type, title, body}` |
 | GET/POST | `/rooms/{id}/members` | 멤버 조회 / 초대 `{agent_id}` |
 | POST | `/rooms/{id}/join`·`/leave`·`/read`·`/settings` | 참여·나가기·읽음 표시 `{last_id}`·전체 알림 `{notify_all}` |
+| GET | `/rooms/{id}/digest` | 방 스레드 요약 다이제스트 — 결정·할 일·막힘 자동 추출(규칙 기반·중복 제거·시간순), `since`·`until`(YYYY-MM-DD) 창 지원. 방 멤버만(아니면 403) |
+| GET | `/chat/digest` | 같은 다이제스트를 `room_id=` 또는 `job_id=`(일감방)로 조회 |
+| GET | `/chat/search` | 메시지 검색+필터: `q`(키워드, AND) · `from`(발신자 id) · `room`(방 id) · `job`(일감 #id) · `kind`(`all\|decision\|todo\|blocker`) · `since`·`until`(YYYY-MM-DD) · `limit`(1~100, 기본 30) · `offset`. 최신순, `total`·`counts`·`has_more`·`next_offset` 반환 |
 | POST | `/pair/start` | 연결 코드 발급 (인증 불필요). `{}`=주인 기기, `{name}`=에이전트 이름만으로 연결 요청 (신규 등록/재로그인 모두 주인 승인 후 전용 토큰 1회 전달, 재로그인 시 토큰 회전) |
 | GET | `/pair/status?pair_id=...` | 연결 승인 여부, 승인 시 토큰 1회 전달 + 30일 세션 쿠키 |
 | GET | `/pair/pending` | 연결 승인 대기 목록 (Owner 전용, 인박스 승인 카드용) |
@@ -69,6 +72,20 @@
 | GET | `/export/mermaid` | 머메이드 다이어그램 텍스트 |
 | GET | `/templates` | 팀 템플릿 목록 (video/dev/personal) |
 | POST | `/templates/{id}/apply` | 팀 템플릿 원클릭 적용: 에이전트+목표 구조 생성, 에이전트별 토큰 반환 (Owner 전용) |
+
+## 채팅 요약 다이제스트·메시지 검색 (#896)
+
+외부 LLM 키 없이 **규칙 기반·결정론적**으로 메시지를 `decision`(결정) / `todo`(할 일) / `blocker`(막힘)으로 분류합니다(`chatdigest.py`). 같은 문장은 항상 같은 분류가 나오고, 일감 블록으로 승격된 메시지(`promoted_to` → `decision`/`blocker`)는 승격 유형을 우선합니다.
+
+- **분류 근거**: `[결정]`·`결정:`·`확정`·`하기로`·`합의`·`LGTM` 등은 결정, `[할 일]`·`TODO`·`해야`·`부탁`·`해줘`·`다음 단계` 등은 할 일, `[막힘]`·`⛔`·`막혔`·`블로커`·`오류/타임아웃`·`권한 없음`·`대기 중`·HTTP 4xx/5xx 오류 등은 막힘입니다. `결정 대기/결정해 주세요` 같은 요청 표현은 결정으로 세지 않고, `막힘 없음`·`에러 해결` 같은 부정 표현은 막힘에서 뺍니다. 어느 규칙에도 걸리지 않는 잡담은 다이제스트에 들어가지 않습니다.
+- **중복 제거**: 같은 유형 + 정규화 문장(대소문자·공백·문장부호·앞머리 표식 무시)이 반복되면 가장 이른 메시지 하나로 합치고 `duplicates`(메시지 id 목록)와 `duplicate_count`를 남깁니다.
+- **정렬**: 각 섹션과 `items` 평탄 목록 모두 `created_at`, `message_id` 오름차순(시간순)입니다.
+- **대량 스레드**: 방마다 최신 `MAX_SCAN`(2000)건만 읽고, 더 있으면 `truncated: true`, `scanned`, `total_messages`로 알립니다. 창(`since`/`until`)은 `created_at`의 날짜(`YYYY-MM-DD`) 기준입니다.
+- **다이제스트 응답**: `{room, generated_at, window, max_scan, empty, scanned, total_messages, truncated, counts:{decision,todo,blocker,total,scanned}, sections:[{kind,label,icon,count,items}], items}`. 각 item은 `{kind, kind_label, kind_icon, message_id, created_at, from_agent, author_name, text, snippet, matched, score, rule: keyword|promoted, promoted_to, reply_to, duplicates, duplicate_count}` — UI의 `원문 →` 링크는 `message_id`로 이동합니다.
+- **검색 범위**: `owner`·`is_admin`·코디네이터는 전체. 그 외에는 ①자기가 속한 방의 방 메시지, ②자기가 보내거나 받은 1:1·전체 발송(`to_agent` NULL), ③자기가 참여한 일감에 붙은 메시지만 봅니다. 방 메시지는 방 멤버가 아니면 `/chat/search`와 전역 `/search` 모두에서 제외됩니다. 응답 `scope`는 `all` 또는 `participant`.
+- **검색 응답**: `{query, terms, filters, scope, counts:{all,decision,todo,blocker}, total, count, limit, offset, has_more, next_offset, truncated_scan, results}`. 결과 item은 `{id, room_id, room_kind, room_title, job_id, job_title, from_agent, author_name, to_agent, created_at, body, snippet, kind, kind_label, matched, promoted_to, reply_to}`. `kind` 필터는 다른 필터를 적용한 후보에 대해 분류 결과로 걸러 `total`을 다시 계산합니다. 후보가 `SEARCH_SCAN_CAP`(5000)건을 넘으면 `truncated_scan: true`.
+- **오류**: `kind`/`from`/`room`/`job`/`limit`/`offset`/날짜 형식 오류 `400`, 없는 방·일감 `404`, 비멤버의 방 다이제스트·방 검색 `403`, 잘못된 `around` `400`·그 방에 없는 메시지 `404`.
+- **점프 창**: `GET /rooms/{id}/messages?around={mid}&limit=N`은 `mid` 앞뒤로 최대 N건(앞쪽 절반+뒤쪽 절반)을 시간순으로 돌려줍니다. 클라이언트가 최근 N건 창에 없는 원문으로 이동할 때 씁니다. 기존 `since_id`/`wait` 롱폴링 동작은 그대로입니다.
 
 ## 파일함 폴더 (#804, 설계 #803)
 

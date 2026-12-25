@@ -232,6 +232,35 @@ def _room_messages(self, room, qs):
     since_id = int(qs.get("since_id", ["0"])[0])
     wait = min(float(qs.get("wait", ["0"])[0]), 25)
     limit = min(int(qs.get("limit", ["50"])[0]), 200)
+    around_raw = (qs.get("around", [""])[0] or "").strip()
+    if around_raw:
+        # #896: jump window centered on one message (for digest/search links):
+        # up to half the limit before it and the rest after, chronological.
+        try:
+            mid = int(around_raw)
+        except ValueError:
+            return self.send_json(400, {"error": "around must be a number"})
+        limit = max(1, limit)
+        before_n = (limit + 1) // 2
+        after_n = limit - before_n
+        with gw.db() as conn:
+            if conn.execute("SELECT 1 FROM messages WHERE id=? AND room_id=?",
+                            (mid, room["id"])).fetchone() is None:
+                return self.send_json(404, {"error": "message not found in this room"})
+            before = [gw.row_dict(r) for r in conn.execute(
+                "SELECT * FROM messages WHERE room_id=? AND id<=? ORDER BY id DESC LIMIT ?",
+                (room["id"], mid, before_n))]
+            before.reverse()
+            after = [gw.row_dict(r) for r in conn.execute(
+                "SELECT * FROM messages WHERE room_id=? AND id>? ORDER BY id ASC LIMIT ?",
+                (room["id"], mid, after_n))] if after_n else []
+            rows = before + after
+            names = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM agents")}
+            for r in rows:
+                r["mentions"] = _json_list(r.get("mentions"))
+                r["author_name"] = names.get(r["from_agent"], r["from_agent"])
+        return self.send_json(200, {"messages": rows, "room": room["id"],
+                                   "around": mid})
     deadline = gw.time.time() + wait
     while True:
         with gw.db() as conn:

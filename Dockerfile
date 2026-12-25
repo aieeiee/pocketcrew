@@ -1,6 +1,6 @@
 FROM python:3.12-alpine
 WORKDIR /app
-COPY gateway.py chatrooms.py mcp_server.py templates.py dashboard.html gwctl.py backup-db.py \
+COPY gateway.py chatrooms.py chatdigest.py mcp_server.py templates.py dashboard.html gwctl.py backup-db.py \
      make-icons.py manifest.webmanifest sw.js ./
 COPY brand/ ./brand/
 COPY vendor/ ./vendor/
