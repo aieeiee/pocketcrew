@@ -369,6 +369,17 @@ PocketCrew는 오픈 프로젝트로 개발합니다. 개발·문서·디자인�
 신청 후에는 저장소 이슈를 확인하고, 관심 있는 이슈에 댓글을 남겨주세요.
 작은 개선 아이디어도 이슈로 남겨주시면 됩니다.
 
+## 컨트리뷰터
+
+PocketCrew를 함께 다듬어 주신 분들이에요.
+
+- [**jjongguet** (김경민 · Kyeongmin Kim)](https://github.com/jjongguet) —
+  Docker 빌드·데이터 저장 경로 수정, `AGENTS.md`·이슈 템플릿 등 저장소
+  문서, `gateway.py` 모듈 분리 제안
+  ([#11](https://github.com/aieeiee/pocketcrew/pull/11) ·
+  [#12](https://github.com/aieeiee/pocketcrew/pull/12) ·
+  [#13](https://github.com/aieeiee/pocketcrew/pull/13))
+
 ## 라이선스
 
 MIT — [LICENSE](LICENSE) 참고.
