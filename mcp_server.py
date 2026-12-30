@@ -409,8 +409,21 @@ def serve_http(port):
                 body = json.loads(self.read_body() or b"{}")
             except ValueError:
                 return self.send_json(400, {"error": "invalid_client_metadata"})
+            def _ok_redirect(u):
+                if not isinstance(u, str):
+                    return False
+                if u.startswith("https://"):
+                    return True
+                try:
+                    x = urllib.parse.urlparse(u)
+                except ValueError:
+                    return False
+                return (x.scheme == "http" and x.hostname in
+                        ("localhost", "127.0.0.1", "::1")
+                        and not x.username and not x.password
+                        and not x.fragment)
             uris = [u for u in (body.get("redirect_uris") or [])
-                    if isinstance(u, str) and u.startswith("https://")]
+                    if _ok_redirect(u)]
             if not uris:
                 return self.send_json(400, {"error": "invalid_redirect_uri"})
             client_id = "pcclient_" + secrets.token_urlsafe(24)
@@ -436,7 +449,26 @@ def serve_http(port):
             redirects = _client_redirects(store, qs.get("client_id", ""))
             if not redirects:
                 return "unknown client_id"
-            if qs.get("redirect_uri") not in redirects:
+            def _loopback_parts(u):
+                # Native clients (e.g. local Codex) pick a new loopback
+                # port on every attempt, so the port cannot be part of
+                # the match. Scheme, exact loopback host, path and query
+                # must still match a registered URI exactly.
+                try:
+                    x = urllib.parse.urlparse(u or "")
+                except ValueError:
+                    return None
+                if (x.scheme != "http" or x.hostname not in
+                        ("localhost", "127.0.0.1", "::1")
+                        or x.username or x.password or x.fragment):
+                    return None
+                return (x.hostname, x.path or "/", x.query)
+            requested = qs.get("redirect_uri")
+            req_parts = _loopback_parts(requested)
+            if requested not in redirects and not (
+                    req_parts and any(
+                        _loopback_parts(r) == req_parts
+                        for r in redirects)):
                 return "redirect_uri does not match client registration"
             return None
 
